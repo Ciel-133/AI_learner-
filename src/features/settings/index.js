@@ -1,0 +1,145 @@
+/**
+ * 设置页：导师（本地 Ollama）与教授（云端）两组模型配置
+ *
+ * API Key 只存进本浏览器的 localStorage，不写文件、不进源码。
+ * 界面上只回显遮罩后的尾部，避免录屏/截图时漏光。
+ */
+import { state, update } from '../../store.js';
+import { chat } from '../../lib/llm.js';
+import { escapeHtml } from '../../lib/utils.js';
+
+let rootEl = null;
+
+export function mountSettings(root) {
+  if (!root) return;
+  rootEl = root;
+
+  rootEl.addEventListener('click', (event) => {
+    const action = event.target.closest('[data-action]')?.dataset.action;
+    if (!action) return;
+
+    if (action === 'save') save();
+    if (action === 'test-mentor') testModel('mentor');
+    if (action === 'test-professor') testModel('professor');
+    if (action === 'clear-key') clearKey();
+  });
+
+  render();
+}
+
+function render() {
+  const { mentor, professor } = state.settings;
+  const keyLabel = professor.apiKey
+    ? `（已保存 ${mask(professor.apiKey)}）`
+    : '（尚未填写）';
+
+  rootEl.innerHTML = `
+    <div class="panel">
+      <h2 class="panel__title">模型设置</h2>
+      <p class="panel__note">
+        API Key 只保存在这台电脑的浏览器里：不进源码、不进 Git 仓库。
+        但同一浏览器下的其他使用者能在开发者工具里看到它，公用电脑慎填。
+      </p>
+
+      <h3 class="settings__group">导师模型 · 本地（处理基础任务，不花钱）</h3>
+      <label class="field">
+        <span class="field__label">接口地址</span>
+        <input class="field__input" id="mentor-base" value="${escapeHtml(mentor.baseURL)}" />
+      </label>
+      <label class="field">
+        <span class="field__label">模型名</span>
+        <input class="field__input" id="mentor-model" value="${escapeHtml(mentor.model)}" />
+      </label>
+      <p class="settings__row">
+        <button type="button" class="btn" data-action="test-mentor">测试连接</button>
+        <span class="settings__result" id="test-mentor-result"></span>
+      </p>
+
+      <h3 class="settings__group">教授模型 · 云端（处理复杂任务与校验）</h3>
+      <label class="field">
+        <span class="field__label">接口地址</span>
+        <input class="field__input" id="professor-base" value="${escapeHtml(professor.baseURL)}" />
+      </label>
+      <label class="field">
+        <span class="field__label">模型名</span>
+        <input class="field__input" id="professor-model" value="${escapeHtml(professor.model)}" />
+      </label>
+      <label class="field">
+        <span class="field__label">API Key ${keyLabel}</span>
+        <input class="field__input" id="professor-key" type="password" autocomplete="off"
+          placeholder="${professor.apiKey ? '留空则沿用已保存的 key' : '粘贴你的 API Key'}" />
+      </label>
+      <p class="settings__row">
+        <button type="button" class="btn" data-action="test-professor">测试连接</button>
+        ${
+          professor.apiKey
+            ? '<button type="button" class="btn btn--danger" data-action="clear-key">清除 Key</button>'
+            : ''
+        }
+        <span class="settings__result" id="test-professor-result"></span>
+      </p>
+
+      <div class="dialog__actions">
+        <button type="button" class="btn btn--accent" data-action="save">保存设置</button>
+      </div>
+    </div>`;
+}
+
+function save() {
+  const read = (id) => rootEl.querySelector(id)?.value.trim() ?? '';
+  const nextKey = read('#professor-key');
+
+  update((s) => {
+    s.settings.mentor.baseURL = read('#mentor-base');
+    s.settings.mentor.model = read('#mentor-model');
+    s.settings.professor.baseURL = read('#professor-base');
+    s.settings.professor.model = read('#professor-model');
+    // 留空表示不改动已保存的 key，避免误清
+    if (nextKey) s.settings.professor.apiKey = nextKey;
+  }, 'settings:save');
+
+  render();
+}
+
+function clearKey() {
+  if (!confirm('确定清除已保存的 API Key？')) return;
+  update((s) => {
+    s.settings.professor.apiKey = '';
+  }, 'settings:clear-key');
+  render();
+}
+
+async function testModel(kind) {
+  save(); // 先把表单里的最新值存下来，再拿它去测
+  const target = kind === 'mentor' ? state.settings.mentor : state.settings.professor;
+  const slot = rootEl.querySelector(
+    kind === 'mentor' ? '#test-mentor-result' : '#test-professor-result',
+  );
+  if (slot) slot.textContent = '测试中…';
+
+  const startedAt = Date.now();
+  try {
+    const reply = await chat({
+      ...target,
+      temperature: 0,
+      messages: [{ role: 'user', content: '只回答两个字：收到' }],
+    });
+    if (slot) {
+      slot.textContent = `✓ ${((Date.now() - startedAt) / 1000).toFixed(1)}s · ${reply
+        .trim()
+        .slice(0, 20)}`;
+      slot.dataset.state = 'ok';
+    }
+  } catch (err) {
+    if (slot) {
+      slot.textContent = `✗ ${err.message.slice(0, 120)}`;
+      slot.dataset.state = 'error';
+    }
+  }
+}
+
+/** 只露尾部四位，给界面回显用 */
+function mask(key) {
+  const text = String(key);
+  return text.length <= 8 ? '****' : `${text.slice(0, 3)}****${text.slice(-4)}`;
+}

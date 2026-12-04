@@ -11,6 +11,7 @@ import { escapeHtml, formatTime } from '../../lib/utils.js';
 import { parseQuestions } from './parse.js';
 import { analyzeText } from './analyze.js';
 import { readFileAsText } from './ingest.js';
+import { extractQuestions } from './extract.js';
 
 const TYPE_LABEL = { choice: '选择题', written: '书面题' };
 /** 待分析材料原文的留存上限，避免把整个 localStorage 撑爆 */
@@ -190,6 +191,9 @@ function handleAction(action, dataset) {
     case 'filter':
       filter = dataset.filter;
       render();
+      break;
+    case 'analyze-source':
+      analyzeSource(dataset.id);
       break;
     default:
       break;
@@ -414,9 +418,15 @@ function renderSource(source) {
       ? `<span class="source__badge source__badge--ok">已解析 ${source.questionCount} 题</span>`
       : '<span class="source__badge source__badge--pending">待模型分析</span>';
 
+  const analyze =
+    source.status === 'pending'
+      ? `<button type="button" class="btn btn--sm" data-action="analyze-source" data-id="${source.id}">开始分析</button>`
+      : '';
+
   return `<li class="source" data-source-id="${source.id}">
     <span class="source__name">${escapeHtml(source.name)}</span>
     ${badge}
+    ${analyze}
     <span class="source__meta">${formatChars(source.chars)}</span>
   </li>`;
 }
@@ -483,6 +493,64 @@ function removeSource(id) {
   currentSourceId = null;
   dialog.close();
   render();
+}
+
+/* ---------------- 交给模型提炼 ---------------- */
+
+async function analyzeSource(id) {
+  const source = state.sources.find((item) => item.id === id);
+  if (!source || !source.text) return;
+
+  const config = state.settings.professor;
+  if (!config.apiKey) {
+    alert('还没填教授模型的 API Key。请先到「设置」里填好，再回来点开始分析。');
+    return;
+  }
+
+  dialog.open(`
+    <h2 class="dialog__title">正在分析「${escapeHtml(source.name)}」</h2>
+    <p class="dialog__text" id="analyze-progress">准备中…</p>`);
+
+  const setProgress = (text) => {
+    const el = document.getElementById('analyze-progress');
+    if (el) el.textContent = text;
+  };
+
+  try {
+    const extracted = await extractQuestions({
+      text: source.text,
+      config,
+      onProgress: (done, total) => setProgress(`已处理 ${done} / ${total} 段…`),
+    });
+
+    const now = Date.now();
+    update((s) => {
+      const target = s.sources.find((item) => item.id === id);
+      if (target) {
+        target.status = 'parsed';
+        target.questionCount = extracted.length;
+        target.text = ''; // 提炼完就不再占地方
+      }
+      for (const item of extracted) {
+        s.questions.push({ id: uid('q'), ...item, createdAt: now, updatedAt: now });
+      }
+    }, 'questions:extract');
+
+    render();
+    dialog.open(`
+      <h2 class="dialog__title">分析完成</h2>
+      <p class="dialog__text">从「${escapeHtml(source.name)}」里提炼出 ${extracted.length} 道题，已经加进题库。</p>
+      <div class="dialog__actions">
+        <button type="button" class="btn btn--accent" data-action="close">知道了</button>
+      </div>`);
+  } catch (err) {
+    dialog.open(`
+      <h2 class="dialog__title">分析失败</h2>
+      <p class="dialog__text">${escapeHtml(err.message)}</p>
+      <div class="dialog__actions">
+        <button type="button" class="btn btn--accent" data-action="close">知道了</button>
+      </div>`);
+  }
 }
 
 /* ---------------- 小工具 ---------------- */

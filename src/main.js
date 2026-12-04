@@ -3,6 +3,7 @@ import { formatBytes } from './lib/utils.js';
 import { mountMemoryCards } from './features/memory-cards/index.js';
 import { mountTodos } from './features/todos/index.js';
 import { mountQuestions } from './features/questions/index.js';
+import { mountSettings } from './features/settings/index.js';
 
 const navEl = document.getElementById('app-nav');
 const statusEl = document.getElementById('app-status');
@@ -57,6 +58,9 @@ mountTodos(stageEl);
 
 // 题库视图
 mountQuestions(document.getElementById('library-root'));
+
+// 设置视图
+mountSettings(document.getElementById('settings-root'));
 
 setView('home');
 

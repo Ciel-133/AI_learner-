@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <title>模型接入冒烟测试</title>
+  </head>
+  <body>
+    <div id="settings-root"></div>
+    <pre id="out"></pre>
+
+    <script type="module">
+      import { reset, state } from '/src/store.js';
+      import { chat } from '/src/lib/llm.js';
+      import {
+        chunkText,
+        extractQuestions,
+        normalizeQuestions,
+        parseJsonArray,
+      } from '/src/features/questions/extract.js';
+      import { mountSettings } from '/src/features/settings/index.js';
+
+      const log = [];
+      const check = (name, cond, extra = '') =>
+        log.push(`${cond ? 'PASS' : 'FAIL'} ${name}${extra ? ` :: ${extra}` : ''}`);
+
+      const realFetch = globalThis.fetch;
+
+      async function run() {
+        window.confirm = () => true;
+        window.alert = (message) => log.push(`ALERT ${message}`);
+        reset();
+
+        const root = document.getElementById('settings-root');
+        const calls = [];
+
+        // 假的模型接口，绝不真的花 token
+        globalThis.fetch = async (url, init) => {
+          calls.push({ url, init });
+          const body = JSON.parse(init.body);
+          const last = body.messages?.at(-1)?.content;
+
+          if (last === 'BOOM') {
+            return {
+              ok: false,
+              status: 401,
+              statusText: 'Unauthorized',
+              text: async () => 'invalid key',
+            };
+          }
+          if (last === 'EMPTY') {
+            return { ok: true, status: 200, json: async () => ({ choices: [] }) };
+          }
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({ choices: [{ message: { content: '收到' } }] }),
+          };
+        };
+
+        try {
+          /* ---------- 1. 客户端 ---------- */
+          const reply = await chat({
+            baseURL: 'https://api.deepseek.com/v1/',
+            model: 'deepseek-chat',
+            apiKey: 'k-123',
+            messages: [{ role: 'user', content: 'hi' }],
+          });
+          check('返回模型内容', reply === '收到', reply);
+          check(
+            'URL 拼接不出现双斜杠',
+            calls[0].url === 'https://api.deepseek.com/v1/chat/completions',
+            calls[0].url,
+          );
+          check('带上 Authorization', calls[0].init.headers.Authorization === 'Bearer k-123');
+          check('model 透传', JSON.parse(calls[0].init.body).model === 'deepseek-chat');
+
+          await chat({
+            baseURL: 'http://127.0.0.1:11434/v1',
+            model: 'qwen3.5:9b',
+            messages: [{ role: 'user', content: 'hi' }],
+          });
+          check('没有 key 时不带 Authorization', !calls.at(-1).init.headers.Authorization);
+
+          let err = '';
+          try {
+            await chat({
+              baseURL: 'https://x/v1',
+              model: 'm',
+              messages: [{ role: 'user', content: 'BOOM' }],
+            });
+          } catch (error) {
+            err = error.message;
+          }
+          check('接口报错时抛出可读错误', err.includes('401'), err.slice(0, 40));
+
+          err = '';
+          try {
+            await chat({ baseURL: '', model: 'm', messages: [] });
+          } catch (error) {
+            err = error.message;
+          }
+          check('缺接口地址时报错', err.includes('接口地址'), err);
+
+          /* ---------- 2. 切块 ---------- */
+          const chunks = chunkText('0123456789ABCDEFGHIJKLMNOP', 10, 2);
+          check('长文本切成 3 块', chunks.length === 3, `len=${chunks.length}`);
+          check('相邻块保留重叠', chunks[1].startsWith(chunks[0].slice(-2)), chunks[1].slice(0, 2));
+          check('空文本不切块', chunkText('   ').length === 0);
+
+          /* ---------- 3. 模型输出解析 ---------- */
+          const fenced = parseJsonArray('```json\n[{"stem":"a"}]\n```');
+          check('剥掉代码围栏', fenced.length === 1 && fenced[0].stem === 'a');
+          const chatty = parseJsonArray('好的，结果如下：\n[{"stem":"b"}]\n以上。');
+          check('容忍前后废话', chatty.length === 1, `len=${chatty.length}`);
+          check('坏 JSON 返回空数组', parseJsonArray('[{oops}]').length === 0);
+          check('不是数组也返回空', parseJsonArray('{"stem":"x"}').length === 0);
+
+          /* ---------- 4. 题目归一 ---------- */
+          const normalized = normalizeQuestions([
+            { stem: '有选项的', options: ['a', 'b'], answer: 'A' },
+            { stem: '没选项的', options: [], answer: '参考答案' },
+            { options: ['x'] },
+            null,
+          ]);
+          check('丢掉没有题干的条目', normalized.length === 2, `len=${normalized.length}`);
+          check('有选项判为选择题', normalized[0].type === 'choice');
+          check('无选项判为书面题', normalized[1].type === 'written');
+
+          /* ---------- 5. 设置页 ---------- */
+          mountSettings(root);
+          check(
+            '渲染出两组模型配置',
+            !!root.querySelector('#mentor-model') && !!root.querySelector('#professor-key'),
+          );
+          check(
+            '默认导师指向本地 Ollama',
+            root.querySelector('#mentor-base').value.includes('11434'),
+            root.querySelector('#mentor-base').value,
+          );
+
+          root.querySelector('#professor-key').value = 'sk-test-abcdefg';
+          root.querySelector('[data-action="save"]').click();
+          check(
+            '保存后写入 state',
+            state.settings.professor.apiKey === 'sk-test-abcdefg',
+            state.settings.professor.apiKey,
+          );
+          check('页面只回显遮罩尾部', !root.innerHTML.includes('sk-test-abcdefg') && root.innerHTML.includes('defg'));
+          check('渲染出清除按钮', !!root.querySelector('[data-action="clear-key"]'));
+
+          root.querySelector('[data-action="clear-key"]').click();
+          check('清除后 key 为空', state.settings.professor.apiKey === '', state.settings.professor.apiKey);
+
+          /* ---------- 6. 提炼端到端（假接口） ---------- */
+          globalThis.fetch = async () => ({
+            ok: true,
+            status: 200,
+            json: async () => ({
+              choices: [
+                {
+                  message: {
+                    content: '[{"stem":"提炼出的题","options":["甲","乙"],"answer":"甲"}]',
+                  },
+                },
+              ],
+            }),
+          });
+          const extracted = await extractQuestions({
+            text: '一段教材文字',
+            config: { baseURL: 'https://x/v1', model: 'm' },
+          });
+          check(
+            '提炼结果已归一化',
+            extracted.length === 1 && extracted[0].type === 'choice',
+            `len=${extracted.length}`,
+          );
+        } catch (err) {
+          log.push(`FAIL 抛出异常 :: ${err.message}`);
+        }
+
+        globalThis.fetch = realFetch;
+        reset();
+        document.getElementById('out').textContent = log.join('\n');
+      }
+
+      run();
+    </script>
+  </body>
+</html>

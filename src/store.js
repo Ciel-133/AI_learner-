@@ -34,10 +34,10 @@ export function createDefaultState() {
     attempts: [],
     /** 问老师对话 */
     chats: [],
-    /** 设置：阶段 7 填充 */
+    /** 设置：导师跑本地 Ollama，教授跑云端，key 只存本浏览器 */
     settings: {
-      mentor: { baseURL: '', apiKey: '', model: '' },
-      professor: { baseURL: '', apiKey: '', model: '' },
+      mentor: { baseURL: 'http://127.0.0.1:11434/v1', apiKey: '', model: 'qwen3.5:9b' },
+      professor: { baseURL: 'https://api.deepseek.com/v1', apiKey: '', model: 'deepseek-chat' },
       search: { provider: 'ddgs', endpoint: '' },
     },
   };

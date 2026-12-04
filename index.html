@@ -9,6 +9,7 @@
     <link rel="stylesheet" href="/src/styles/cards.css" />
     <link rel="stylesheet" href="/src/styles/todos.css" />
     <link rel="stylesheet" href="/src/styles/questions.css" />
+    <link rel="stylesheet" href="/src/styles/settings.css" />
   </head>
   <body>
     <div class="app">
@@ -64,8 +65,9 @@
         </section>
 
         <section class="view" data-view="settings">
+          <div id="settings-root"></div>
           <div class="panel">
-            <h2 class="panel__title">设置</h2>
+            <h2 class="panel__title">本地数据</h2>
             <dl class="kv">
               <dt>存储位置</dt>
               <dd><code>localStorage · ai-learn::state</code></dd>
