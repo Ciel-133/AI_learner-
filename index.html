@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>AI 学习台</title>
+    <link rel="stylesheet" href="/src/styles/base.css" />
+    <link rel="stylesheet" href="/src/styles/layout.css" />
+    <link rel="stylesheet" href="/src/styles/cards.css" />
+  </head>
+  <body>
+    <div class="app">
+      <header class="app-bar">
+        <div class="brand">
+          <span class="brand__logo">学</span>
+          <div class="brand__text">
+            <h1 class="brand__title">AI 学习台</h1>
+            <p class="brand__subtitle">2.5D 交互式学习空间</p>
+          </div>
+        </div>
+
+        <nav class="app-nav" id="app-nav" aria-label="功能导航">
+          <button class="app-nav__item is-active" data-view="home" type="button">主界面</button>
+          <button class="app-nav__item" data-view="library" type="button">题库</button>
+          <button class="app-nav__item" data-view="quiz" type="button">答题</button>
+          <button class="app-nav__item" data-view="chat" type="button">问老师</button>
+          <button class="app-nav__item" data-view="settings" type="button">设置</button>
+        </nav>
+
+        <div class="app-bar__status" id="app-status"></div>
+      </header>
+
+      <main class="app-main">
+        <!-- 主界面：平面版先做这一层，阶段 9 再升级成 2.5D 场景 -->
+        <section class="view is-active" data-view="home">
+          <div class="stage" id="stage">
+            <div class="stage__hint" id="stage-hint">
+              <h2>主界面</h2>
+              <p>没有卡片时可以试试左上角的「＋ 记忆卡片」：新建后能拖到任意位置，刷新也不会丢。</p>
+            </div>
+          </div>
+        </section>
+
+        <section class="view" data-view="library">
+          <div class="placeholder">
+            <h2>题库</h2>
+            <p>导入知识库 / 题库、卡片式浏览与编辑。</p>
+            <p class="placeholder__stage">计划在阶段 4 实现</p>
+          </div>
+        </section>
+
+        <section class="view" data-view="quiz">
+          <div class="placeholder">
+            <h2>答题</h2>
+            <p>选择题自动判分、书面题批改、错题记录与复习。</p>
+            <p class="placeholder__stage">计划在阶段 5 实现</p>
+          </div>
+        </section>
+
+        <section class="view" data-view="chat">
+          <div class="placeholder">
+            <h2>问老师</h2>
+            <p>导师先回答，复杂问题再提请教授审核，问完可一键入库。</p>
+            <p class="placeholder__stage">计划在阶段 6 实现</p>
+          </div>
+        </section>
+
+        <section class="view" data-view="settings">
+          <div class="panel">
+            <h2 class="panel__title">设置</h2>
+            <dl class="kv">
+              <dt>存储位置</dt>
+              <dd><code>localStorage · ai-learn::state</code></dd>
+              <dt>数据大小</dt>
+              <dd id="storage-size">—</dd>
+              <dt>上次保存</dt>
+              <dd id="storage-saved">—</dd>
+            </dl>
+            <p class="panel__note">
+              模型接入（导师模型 / 教授模型 / 搜索 API）在阶段 7 实现，届时会在这里配置。
+            </p>
+            <button class="btn btn--danger" id="btn-reset" type="button">清空本地数据</button>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
