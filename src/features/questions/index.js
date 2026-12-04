@@ -638,6 +638,16 @@ async function analyzeSource(id) {
   const professor = state.settings.professor;
   const ready = (config) => Boolean(config?.baseURL && config?.model);
 
+  if ((state.settings.extract?.with ?? 'off') === 'off') {
+    alert(
+      'AI 出题已经关闭。\n\n' +
+        '结构规整的材料（成型题目、快捷键对照表）会自动解析，本来就不需要 AI。\n' +
+        '其它材料建议用「粘贴文本」或「＋ 新建题目」手动整理。\n\n' +
+        '确实还要用 AI，去「设置 → 提炼设置」里打开。',
+    );
+    return;
+  }
+
   if (!ready(mentor)) {
     alert('还没配好导师模型。请先到「设置」里选好服务商和模型，再回来点开始分析。');
     return;

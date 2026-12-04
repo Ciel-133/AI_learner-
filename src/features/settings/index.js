@@ -113,8 +113,11 @@ function render() {
       <label class="field">
         <span class="field__label">用什么模型提炼题目</span>
         <select class="field__input" id="extract-with">
+          <option value="off"${
+            (state.settings.extract?.with ?? 'off') === 'off' ? ' selected' : ''
+          }>关闭 —— 不用 AI 出题（推荐）</option>
           <option value="auto"${
-            (state.settings.extract?.with ?? 'auto') === 'auto' ? ' selected' : ''
+            state.settings.extract?.with === 'auto' ? ' selected' : ''
           }>自动（配了教授就用教授）</option>
           <option value="professor"${
             state.settings.extract?.with === 'professor' ? ' selected' : ''

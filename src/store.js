@@ -43,8 +43,8 @@ export function createDefaultState() {
       mentor: { baseURL: 'http://127.0.0.1:11434/v1', apiKey: '', model: 'qwen3.5:9b' },
       professor: { baseURL: 'https://api.deepseek.com/v1', apiKey: '', model: 'deepseek-chat' },
       search: { provider: 'ddgs', endpoint: '' },
-      /** 提炼用哪个模型：auto=有教授就用教授，否则导师 */
-      extract: { with: 'auto', rounds: 0 },
+      /** 提炼用哪个模型：off=不用 AI 出题（默认） */
+      extract: { with: 'off', rounds: 0 },
     },
   };
 }
