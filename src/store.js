@@ -84,13 +84,12 @@ function load() {
 }
 
 /**
- * 给没有序号的历史条目补上序号（卡片与待办共用一个全局计数器）。
+ * 给没有序号的历史待办补上序号。
  * 按创建时间排序发放，保证每次启动结果一致、不会因为刷新而变号。
+ * 记忆卡片不参与编号，只有待办顺序号。
  */
 function backfillSequence(target) {
-  const items = [...target.cards, ...target.todos].sort(
-    (a, b) => (a.createdAt ?? 0) - (b.createdAt ?? 0),
-  );
+  const items = [...target.todos].sort((a, b) => (a.createdAt ?? 0) - (b.createdAt ?? 0));
 
   let highest = 0;
   for (const item of items) {

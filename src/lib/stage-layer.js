@@ -9,6 +9,8 @@ import { clamp, formatSeq, formatShortTime } from './utils.js';
 
 const GAP = 16;
 const DRAG_THRESHOLD = 4;
+/** 自动摆位时顶部留出的高度，给工具条让位，否则新便签会盖在按钮上 */
+const SLOT_TOP = 64;
 
 /** 舞台左上角的工具条，多个功能共用一条 */
 export function ensureToolbar(stage) {
@@ -162,14 +164,14 @@ export function clampIntoContainer(container, items, elementById) {
  * 在网格里找第一个没被占用的位置。
  * items 传全舞台的所有东西（卡片 + 待办），这样新建的东西不会叠在旧东西上面。
  */
-export function findFreeSlot({ container, items, size, gap = GAP }) {
+export function findFreeSlot({ container, items, size, gap = GAP, top = SLOT_TOP }) {
   const rect = container.getBoundingClientRect();
   const columns = Math.max(1, Math.floor((rect.width - gap) / (size.width + gap)));
-  const rows = Math.max(1, Math.floor((rect.height - gap) / (size.height + gap)));
+  const rows = Math.max(1, Math.floor((rect.height - top) / (size.height + gap)));
 
   for (let index = 0; index < columns * rows; index += 1) {
     const x = gap + (index % columns) * (size.width + gap);
-    const y = gap + Math.floor(index / columns) * (size.height + gap);
+    const y = top + Math.floor(index / columns) * (size.height + gap);
     // 用 60% 尺寸做重叠判定，稍微错开就算两个位置
     const occupied = items.some(
       (item) =>
@@ -179,5 +181,5 @@ export function findFreeSlot({ container, items, size, gap = GAP }) {
   }
 
   // 整屏铺满了就回到起点，总比抛异常好
-  return { x: gap, y: gap };
+  return { x: gap, y: top };
 }

@@ -44,17 +44,8 @@
           check('卡片层渲染 1 个节点', stage.querySelectorAll('.note').length === 1);
           check('保存后回到阅读态', !!dialog().querySelector('.dialog__text'));
           check('卡片记录坐标', Number.isFinite(state.cards[0]?.x) && Number.isFinite(state.cards[0]?.y));
-          check('卡片带序号', state.cards[0]?.seq === 1, `seq=${state.cards[0]?.seq}`);
-          check(
-            '卡片显示序号',
-            stage.querySelector('.note__seq')?.textContent === '#001',
-            stage.querySelector('.note__seq')?.textContent,
-          );
-          check(
-            '卡片显示创建时间',
-            /^\d{2}-\d{2} \d{2}:\d{2}$/.test(stage.querySelector('.note__time')?.textContent ?? ''),
-            stage.querySelector('.note__time')?.textContent,
-          );
+          check('知识卡不显示序号', !stage.querySelector('.note__seq'));
+          check('知识卡不显示时间', !stage.querySelector('.note__time'));
 
           // 2. 编辑
           dialog().querySelector('[data-action="edit"]').click();

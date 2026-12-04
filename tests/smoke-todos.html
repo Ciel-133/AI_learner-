@@ -57,10 +57,10 @@
           check('渲染出 1 个待办节点', todos().length === 1);
           check('保存后弹窗关闭', !openDialog());
           check('默认未完成', state.todos[0].done === false);
-          check('待办带序号（与卡片共用计数器）', state.todos[0].seq === 2, `seq=${state.todos[0].seq}`);
+          check('待办序号从 1 开始（卡片不占号）', state.todos[0].seq === 1, `seq=${state.todos[0].seq}`);
           check(
             '待办显示序号',
-            stage.querySelector('.todo__seq')?.textContent === '#002',
+            stage.querySelector('.todo__seq')?.textContent === '#001',
             stage.querySelector('.todo__seq')?.textContent,
           );
           check(
