@@ -6,8 +6,18 @@
  */
 import { chat } from '../../lib/llm.js';
 
-const CHUNK_SIZE = 6000;
+/** 云端模型的默认分块大小（字符） */
+const CHUNK_REMOTE = 6000;
+/** 本地小模型的上下文与注意力都有限，块要切得小得多 */
+const CHUNK_LOCAL = 2000;
 const OVERLAP = 300;
+
+/** 按接口地址判断是不是本地模型，给出建议的分块大小 */
+export function defaultChunkSize(config) {
+  const base = String(config?.baseURL ?? '').toLowerCase();
+  const isLocal = base.includes('127.0.0.1') || base.includes('localhost');
+  return isLocal ? CHUNK_LOCAL : CHUNK_REMOTE;
+}
 
 const SYSTEM_PROMPT = `你是一个题库整理助手。用户会给你一段学习材料（可能是教材、讲义或混合的题目）。
 请从中提炼出可以用于练习的题目。
@@ -21,8 +31,9 @@ const SYSTEM_PROMPT = `你是一个题库整理助手。用户会给你一段学
 - 材料里确实没有可出题的内容时，输出 []
 - 题干要自包含，别出现「上文提到」这类指代`;
 
-export async function extractQuestions({ text, config, onProgress, signal }) {
-  const chunks = chunkText(text, CHUNK_SIZE, OVERLAP);
+export async function extractQuestions({ text, config, chunkSize, onProgress, signal }) {
+  const size = chunkSize ?? defaultChunkSize(config);
+  const chunks = chunkText(text, size, OVERLAP);
   const collected = [];
 
   for (let index = 0; index < chunks.length; index += 1) {
@@ -43,7 +54,7 @@ export async function extractQuestions({ text, config, onProgress, signal }) {
 }
 
 /** 按字数切块，带重叠，避免题目被从中间切断 */
-export function chunkText(text, size = CHUNK_SIZE, overlap = OVERLAP) {
+export function chunkText(text, size = CHUNK_REMOTE, overlap = OVERLAP) {
   const raw = String(text ?? '');
   if (!raw.trim()) return [];
   if (raw.length <= size) return [raw];

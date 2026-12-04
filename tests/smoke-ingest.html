@@ -85,6 +85,27 @@
           }
           check('不支持的类型会报错', threw.includes('暂不支持'), threw.slice(0, 30));
 
+          // 2.5 Word 导出的 htm：GBK 编码 + 段落被拆到多行
+          const ascii = (text) => new TextEncoder().encode(text);
+          const gbkFile = new File(
+            [
+              new Uint8Array([
+                ...ascii('<html><head><meta charset="gb2312"></head><body><p>'),
+                // 「答案：A」的 GBK 字节
+                0xb4, 0xf0, 0xb0, 0xb8, 0xa3, 0xba, 0x41,
+                ...ascii('</p><p>second line</p></body></html>'),
+              ]),
+            ],
+            'word-export.htm',
+          );
+          const gbkRead = await readFileAsText(gbkFile);
+          check('GBK 编码的 htm 能正确解码', gbkRead.text.includes('答案：A'), gbkRead.text.slice(0, 24));
+          check(
+            'Word 段落被拆成多行',
+            gbkRead.text.split('\n').length >= 2,
+            `lines=${gbkRead.text.split('\n').length}`,
+          );
+
           // 3. 拖入成型题库 → 直接入库
           mountQuestions(root);
           drop(txtFile);

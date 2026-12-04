@@ -11,7 +11,7 @@ import { escapeHtml, formatTime } from '../../lib/utils.js';
 import { parseQuestions } from './parse.js';
 import { analyzeText } from './analyze.js';
 import { readFileAsText } from './ingest.js';
-import { extractQuestions } from './extract.js';
+import { chunkText, defaultChunkSize, extractQuestions } from './extract.js';
 
 const TYPE_LABEL = { choice: '选择题', written: '书面题' };
 /** 待分析材料原文的留存上限，避免把整个 localStorage 撑爆 */
@@ -530,7 +530,7 @@ async function analyzeSource(id) {
 
   dialog.open(`
     <h2 class="dialog__title">正在分析「${escapeHtml(source.name)}」</h2>
-    <p class="dialog__text" id="analyze-progress">准备中…</p>`);
+    <p class="dialog__text" id="analyze-progress">共 ${chunkText(source.text, defaultChunkSize(config)).length} 段，正在处理…</p>`);
 
   const setProgress = (text) => {
     const el = document.getElementById('analyze-progress');
