@@ -11,7 +11,8 @@ import { escapeHtml, formatTime } from '../../lib/utils.js';
 import { parseQuestions } from './parse.js';
 import { analyzeText } from './analyze.js';
 import { readFileAsText } from './ingest.js';
-import { extractQuestions } from './extract.js';
+import { extractQuestions, ruleExtract } from './extract.js';
+import { segmentText } from './segment.js';
 
 const TYPE_LABEL = { choice: '选择题', written: '问答' };
 /** 待分析材料原文的留存上限，避免把整个 localStorage 撑爆 */
@@ -640,6 +641,20 @@ async function analyzeSource(id) {
   if (!ready(mentor)) {
     alert('还没配好导师模型。请先到「设置」里选好服务商和模型，再回来点开始分析。');
     return;
+  }
+
+  if (!ruleExtract(source.text)) {
+    const units = segmentText(source.text).units.length;
+    const batches = Math.max(1, Math.ceil(units / 40));
+    const go = confirm(
+      `这份材料没被识别成「标记 + 说明」的对照表，只能走模型提炼：\n\n` +
+        `· 材料约 ${units} 条，分 ${batches} 批\n` +
+        `· 导师要跑 3 遍 ≈ ${batches * 3} 次本地请求\n` +
+        `· 之后还要生成干扰项，总共可能要几分钟\n\n` +
+        `期间电脑会持续高负载，可以随时点「取消」。\n\n` +
+        `要继续吗？（先去文件列表点开看提取到的原文，可以确认是不是格式没对上）`,
+    );
+    if (!go) return;
   }
 
   busy = true;

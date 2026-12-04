@@ -24,8 +24,6 @@ const BLOCK_TAGS = new Set([
   'BR',
   'HR',
   'TR',
-  'TD',
-  'TH',
   'LI',
   'UL',
   'OL',
@@ -121,10 +119,14 @@ function collect(node, parts) {
   // Office 命名空间标签（o:p / v:shape / w:xxx）只带版面垃圾，正文不在里面
   if (tag.includes(':')) return;
 
+  const isCell = tag === 'TD' || tag === 'TH';
   const isBlock = BLOCK_TAGS.has(tag);
+
   if (isBlock) parts.push('\n');
   for (const child of node.childNodes) collect(child, parts);
   if (isBlock) parts.push('\n');
+  // 表格单元格之间用空格隔开，否则「G」和「移动」会被粘成一个词
+  if (isCell) parts.push(' ');
 }
 
 /* ---------------- 清理与校验 ---------------- */

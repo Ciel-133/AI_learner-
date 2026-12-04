@@ -354,6 +354,16 @@
             '编号列表不会被误判成对照表',
             ruleExtract(['1. 甲', '2. 乙', '3. 丙', '4. 丁', '5. 戊'].join('\n')) === null,
           );
+          const glued = ruleExtract(
+            ['G移动（Grab）', 'R旋转（Rotate）', 'S缩放（Scale）', 'E挤出（Extrude）', 'Tab切换编辑模式'].join(
+              '\n',
+            ),
+          );
+          check(
+            '标记与说明粘在一起也能识别',
+            Array.isArray(glued) && glued.length === 5 && glued[0].token === 'G',
+            `token=${glued?.[0]?.token}`,
+          );
 
           const ruleStart = calls.length;
           const ruled = await extractQuestions({

@@ -78,7 +78,11 @@ export function ruleExtract(text) {
 
   for (const line of lines) {
     // 前缀 1~16 个字符、不含空白和中文标点；后面必须跟空格和说明
-    const match = line.match(/^(\S{1,16})[ \t]+(\S.{0,79})$/);
+    // ① 正常形态：标记 + 空格 + 说明
+    // ② Word 表格常见形态：标记和说明粘在一起（G移动（Grab））
+    const match =
+      line.match(/^(\S{1,16})[ \t]+(\S.{0,79})$/) ||
+      line.match(/^([A-Za-z0-9+_\[\]-]{1,16})([\u4e00-\u9fa5].{0,79})$/);
     if (!match) return null;
 
     const token = match[1];
