@@ -28,6 +28,8 @@ export function createDefaultState() {
     todos: [],
     /** 题库 */
     questions: [],
+    /** 导入过的文件（已解析 / 待模型分析） */
+    sources: [],
     /** 答题记录（含错题） */
     attempts: [],
     /** 问老师对话 */

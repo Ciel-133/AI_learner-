@@ -9,12 +9,18 @@ import { state, update, uid } from '../../store.js';
 import { createDialog } from '../../lib/dialog.js';
 import { escapeHtml, formatTime } from '../../lib/utils.js';
 import { parseQuestions } from './parse.js';
+import { analyzeText } from './analyze.js';
+import { readFileAsText } from './ingest.js';
 
 const TYPE_LABEL = { choice: '选择题', written: '书面题' };
+/** 待分析材料原文的留存上限，避免把整个 localStorage 撑爆 */
+const TEXT_LIMIT = 200_000;
 
 let rootEl = null;
 let dialog = null;
 let currentId = null;
+let currentSourceId = null;
+let fileInput = null;
 /** 'all' | 'choice' | 'written' */
 let filter = 'all';
 
@@ -40,6 +46,9 @@ export function mountQuestions(root) {
         case 'import':
           runImport();
           break;
+        case 'delete-source':
+          removeSource(currentSourceId);
+          break;
         default:
           break;
       }
@@ -49,11 +58,41 @@ export function mountQuestions(root) {
     },
   });
 
+  // 文件输入框只建一次，点按钮时触发它
+  fileInput = document.createElement('input');
+  fileInput.type = 'file';
+  fileInput.accept = '.txt,.md,.markdown,.html,.htm';
+  fileInput.hidden = true;
+  document.body.append(fileInput);
+  fileInput.addEventListener('change', () => {
+    const file = fileInput.files?.[0];
+    if (file) ingestFile(file);
+    fileInput.value = '';
+  });
+
+  // 文件可以直接拖到题库页面上
+  rootEl.addEventListener('dragover', (event) => {
+    event.preventDefault();
+    rootEl.classList.add('is-drop-target');
+  });
+  rootEl.addEventListener('dragleave', () => rootEl.classList.remove('is-drop-target'));
+  rootEl.addEventListener('drop', (event) => {
+    event.preventDefault();
+    rootEl.classList.remove('is-drop-target');
+    const file = event.dataTransfer?.files?.[0];
+    if (file) ingestFile(file);
+  });
+
   // 事件委派：列表会整体重绘，不给每张卡绑监听
   rootEl.addEventListener('click', (event) => {
     const actionEl = event.target.closest('[data-action]');
     if (actionEl) {
       handleAction(actionEl.dataset.action, actionEl.dataset);
+      return;
+    }
+    const source = event.target.closest('[data-source-id]');
+    if (source) {
+      openSource(source.dataset.sourceId);
       return;
     }
     const card = event.target.closest('[data-question-id]');
@@ -68,6 +107,13 @@ export function mountQuestions(root) {
 function render() {
   const items = state.questions.filter((q) => filter === 'all' || q.type === filter);
 
+  const sources = state.sources.length
+    ? `<div class="sources">
+        <h3 class="sources__title">已导入的文件</h3>
+        <ul class="sources__list">${state.sources.map(renderSource).join('')}</ul>
+      </div>`
+    : '';
+
   rootEl.innerHTML = `
     <div class="library__bar">
       <div class="library__filters">
@@ -76,16 +122,19 @@ function render() {
         ${chip('written', '书面题')}
       </div>
       <div class="library__actions">
-        <button type="button" class="btn" data-action="import">粘贴导入</button>
+        <button type="button" class="btn" data-action="import">粘贴文本</button>
         <button type="button" class="btn" data-action="export">导出 JSON</button>
-        <button type="button" class="btn btn--accent" data-action="new">＋ 新建题目</button>
+        <button type="button" class="btn" data-action="new">＋ 新建题目</button>
+        <button type="button" class="btn btn--accent" data-action="import-file">导入文件</button>
       </div>
     </div>
+    ${sources}
+    <p class="library__drop">也可以把 txt / md / html 文件直接拖到这个页面上</p>
     <div class="library__list">
       ${
         items.length
           ? items.map(renderCard).join('')
-          : '<p class="library__empty">题库还是空的。点「＋ 新建题目」，或用「粘贴导入」把成批题目灌进来。</p>'
+          : '<p class="library__empty">题库还是空的。把一个文件拖进来，或点「＋ 新建题目」。</p>'
       }
     </div>`;
 }
@@ -128,6 +177,9 @@ function handleAction(action, dataset) {
   switch (action) {
     case 'new':
       openEditor(null);
+      break;
+    case 'import-file':
+      fileInput?.click();
       break;
     case 'import':
       openImport();
@@ -314,6 +366,123 @@ function exportJson() {
   link.download = `questions-${Date.now()}.json`;
   link.click();
   URL.revokeObjectURL(url);
+}
+
+/* ---------------- 文件导入 ---------------- */
+
+export async function ingestFile(file) {
+  try {
+    const { name, size, text } = await readFileAsText(file);
+    const analysis = analyzeText(text);
+    const structured = analysis.verdict === 'structured';
+    const parsed = structured ? parseQuestions(text) : [];
+    const now = Date.now();
+
+    update((s) => {
+      s.sources.push({
+        id: uid('src'),
+        name,
+        size,
+        chars: text.length,
+        status: structured ? 'parsed' : 'pending',
+        questionCount: parsed.length,
+        score: analysis.score,
+        signals: analysis.signals,
+        preview: text.slice(0, 400),
+        // 待分析的材料必须留原文，阶段 7 接上模型后才能提炼
+        text: structured ? '' : text.slice(0, TEXT_LIMIT),
+        createdAt: now,
+      });
+
+      if (structured) {
+        for (const item of parsed) {
+          s.questions.push({ id: uid('q'), ...item, createdAt: now, updatedAt: now });
+        }
+      }
+    }, 'questions:ingest');
+
+    render();
+    showIngestResult(name, analysis, parsed.length);
+  } catch (err) {
+    alert(err.message);
+  }
+}
+
+function renderSource(source) {
+  const badge =
+    source.status === 'parsed'
+      ? `<span class="source__badge source__badge--ok">已解析 ${source.questionCount} 题</span>`
+      : '<span class="source__badge source__badge--pending">待模型分析</span>';
+
+  return `<li class="source" data-source-id="${source.id}">
+    <span class="source__name">${escapeHtml(source.name)}</span>
+    ${badge}
+    <span class="source__meta">${formatChars(source.chars)}</span>
+  </li>`;
+}
+
+function formatChars(chars) {
+  if (chars < 1000) return `${chars} 字`;
+  return `${(chars / 1000).toFixed(1)}k 字`;
+}
+
+function showIngestResult(name, analysis, parsedCount) {
+  const structured = analysis.verdict === 'structured';
+  const { signals } = analysis;
+
+  dialog.open(`
+    <h2 class="dialog__title">${
+      structured ? '判定为成型题库，已直接入库' : '判定为原始材料，已进待分析队列'
+    }</h2>
+    <p class="dialog__meta">${escapeHtml(name)} · ${formatChars(signals.chars)}</p>
+    <ul class="analysis">
+      <li><span>题号行</span>${signals.numbered}</li>
+      <li><span>选项行</span>${signals.options}</li>
+      <li><span>答案标记</span>${signals.answers}</li>
+      <li><span>长段落占比</span>${Math.round(signals.proseRatio * 100)}%</li>
+      <li><span>结构化得分</span>${analysis.score}</li>
+    </ul>
+    <p class="dialog__text">${
+      structured
+        ? `按规则解析出 ${parsedCount} 道题，已经加进题库，整个过程没有调用模型。`
+        : '这份材料更像成段的教材而不是成型题目。原文已经存进「待分析」队列，等阶段 7 接上模型后会自动提炼成题。'
+    }</p>
+    <div class="dialog__actions">
+      <button type="button" class="btn btn--accent" data-action="close">知道了</button>
+    </div>`);
+}
+
+function openSource(id) {
+  const source = state.sources.find((item) => item.id === id);
+  if (!source) return;
+  currentId = null;
+  currentSourceId = id;
+
+  dialog.open(`
+    <h2 class="dialog__title">${escapeHtml(source.name)}</h2>
+    <p class="dialog__meta">${formatChars(source.chars)} · 导入于 ${formatTime(source.createdAt)}</p>
+    <div class="dialog__text">${escapeHtml(
+      (source.text || source.preview || '（没有留存内容）').slice(0, 1200),
+    )}</div>
+    <div class="dialog__actions">
+      <button type="button" class="btn btn--danger" data-action="delete-source">删除这条记录</button>
+      <button type="button" class="btn btn--accent" data-action="close">关闭</button>
+    </div>`);
+}
+
+function removeSource(id) {
+  const source = state.sources.find((item) => item.id === id);
+  if (!source) return;
+  if (!confirm(`确定删除「${source.name}」的导入记录？已经解析出来的题目不会被删。`)) return;
+
+  update((s) => {
+    const index = s.sources.findIndex((item) => item.id === id);
+    if (index >= 0) s.sources.splice(index, 1);
+  }, 'questions:remove-source');
+
+  currentSourceId = null;
+  dialog.close();
+  render();
 }
 
 /* ---------------- 小工具 ---------------- */

@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <title>文件导入冒烟测试</title>
+  </head>
+  <body>
+    <div id="library-root"></div>
+    <pre id="out"></pre>
+
+    <script type="module">
+      import { reset, state } from '/src/store.js';
+      import { mountQuestions, ingestFile } from '/src/features/questions/index.js';
+      import { analyzeText } from '/src/features/questions/analyze.js';
+      import { readFileAsText } from '/src/features/questions/ingest.js';
+
+      const log = [];
+      const check = (name, cond, extra = '') =>
+        log.push(`${cond ? 'PASS' : 'FAIL'} ${name}${extra ? ` :: ${extra}` : ''}`);
+      const tick = (ms = 80) => new Promise((resolve) => setTimeout(resolve, ms));
+
+      const STRUCTURED_TEXT = [
+        '1. HTTP 默认端口是？',
+        'A. 80',
+        'B. 443',
+        '答案：A',
+        '2. HTTPS 默认端口是？',
+        'A. 80',
+        'B. 443',
+        '答案：B',
+        '3. TCP 是不是面向连接的？',
+        'A. 是',
+        'B. 否',
+        '答案：A',
+      ].join('\n');
+
+      const TEXTBOOK_TEXT = [
+        '第一章 计算机网络概述',
+        '计算机网络是将地理位置不同的具有独立功能的多台计算机及其外部设备，通过通信线路连接起来，在网络操作系统与网络通信协议的协调下，实现资源共享和信息传递的计算机系统。',
+        '从某种意义上讲，网络就是把分布在不同地理区域的计算机与专门的外部设备用通信线路互连成一个规模大、功能强的网络系统，使众多计算机可以互相传递信息、共享硬件与软件资源。',
+        '计算机网络的发展经历了从简单到复杂、从单机到多机、从终端与计算机之间的通信到计算机与计算机之间直接通信的演变过程，这一过程与计算机技术和通信技术的发展密切相关。',
+        '在计算机网络中，资源包括硬件资源、软件资源和数据资源三大类，共享这些资源正是建立计算机网络的主要目的之一，也是网络价值最直接的体现方式。',
+        '网络协议是通信双方必须共同遵守的规则和约定，它由语法、语义和时序三个要素组成，任何一个要素的缺失都会导致通信双方无法正确理解对方发送的数据。',
+      ].join('\n');
+
+      async function run() {
+        window.confirm = () => true;
+        window.alert = (message) => log.push(`ALERT ${message}`);
+        reset();
+
+        const root = document.getElementById('library-root');
+        const openDialog = () => [...document.querySelectorAll('dialog')].find((el) => el.open);
+        const drop = (file) => {
+          const transfer = new DataTransfer();
+          transfer.items.add(file);
+          root.dispatchEvent(
+            new DragEvent('drop', { dataTransfer: transfer, bubbles: true, cancelable: true }),
+          );
+        };
+
+        try {
+          // 1. 判定器
+          const structured = analyzeText(STRUCTURED_TEXT);
+          check('成型题库判为 structured', structured.verdict === 'structured', `score=${structured.score}`);
+          check('数出 3 道题', structured.questionCount === 3, `count=${structured.questionCount}`);
+
+          const textbook = analyzeText(TEXTBOOK_TEXT);
+          check('教材判为 needs-ai', textbook.verdict === 'needs-ai', `score=${textbook.score}`);
+          check(
+            '教材长段落占比高',
+            textbook.signals.proseRatio > 0.5,
+            `ratio=${textbook.signals.proseRatio}`,
+          );
+
+          // 2. 文件读取
+          const txtFile = new File([STRUCTURED_TEXT], 'questions.txt', { type: 'text/plain' });
+          const read = await readFileAsText(txtFile);
+          check('txt 读取成功', read.text.includes('HTTP 默认端口'), read.name);
+
+          let threw = '';
+          try {
+            await readFileAsText(new File(['x'], 'a.pdf'));
+          } catch (err) {
+            threw = err.message;
+          }
+          check('不支持的类型会报错', threw.includes('暂不支持'), threw.slice(0, 30));
+
+          // 3. 拖入成型题库 → 直接入库
+          mountQuestions(root);
+          drop(txtFile);
+          await tick();
+
+          check('生成 1 条导入记录', state.sources.length === 1, `len=${state.sources.length}`);
+          check('记录标记为已解析', state.sources[0]?.status === 'parsed', state.sources[0]?.status);
+          check('题目直接入库 3 道', state.questions.length === 3, `len=${state.questions.length}`);
+          check('列出 3 张题目卡', root.querySelectorAll('.question').length === 3);
+          check('显示已解析徽章', !!root.querySelector('.source__badge--ok'));
+          check('不保存原文（省空间）', state.sources[0]?.text === '');
+          check('弹出分析结果', !!document.querySelector('.analysis'));
+          openDialog()?.close();
+
+          // 4. 拖入教材 → 进待分析队列（直接调摄入函数，避开拖拽 + 虚拟时钟的竞态）
+          await ingestFile(new File([TEXTBOOK_TEXT], 'textbook.md', { type: 'text/markdown' }));
+
+          check('教材生成第 2 条记录', state.sources.length === 2, `len=${state.sources.length}`);
+          check('教材标记为待分析', state.sources[1]?.status === 'pending', state.sources[1]?.status);
+          check('教材不产生题目', state.questions.length === 3, `len=${state.questions.length}`);
+          check('留存原文供后续提炼', (state.sources[1]?.text ?? '').includes('第一章'));
+          check('显示待分析徽章', !!root.querySelector('.source__badge--pending'));
+          openDialog()?.close();
+
+          // 5. 删除导入记录
+          root.querySelectorAll('.source')[1].click();
+          check('点记录打开详情', !!openDialog());
+          openDialog().querySelector('[data-action="delete-source"]').click();
+          check('删除后剩 1 条记录', state.sources.length === 1, `len=${state.sources.length}`);
+          check('已解析题目不受影响', state.questions.length === 3, `len=${state.questions.length}`);
+        } catch (err) {
+          log.push(`FAIL 抛出异常 :: ${err.message}`);
+        }
+
+        reset();
+        document.getElementById('out').textContent = log.join('\n');
+      }
+
+      run();
+    </script>
+  </body>
+</html>
