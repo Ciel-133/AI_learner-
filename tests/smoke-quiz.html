@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <title>答题冒烟测试</title>
+  </head>
+  <body>
+    <div id="quiz-root"></div>
+    <pre id="out"></pre>
+
+    <script type="module">
+      import { reset, state, update } from '/src/store.js';
+      import { correctOptionText, mountQuiz } from '/src/features/quiz/index.js';
+
+      const log = [];
+      const check = (name, cond, extra = '') =>
+        log.push(`${cond ? 'PASS' : 'FAIL'} ${name}${extra ? ` :: ${extra}` : ''}`);
+
+      function run() {
+        reset();
+        const root = document.getElementById('quiz-root');
+
+        try {
+          update((s) => {
+            s.decks = [{ id: 'd1', name: '测试题库', createdAt: Date.now() }];
+            s.activeDeckId = 'd1';
+            s.questions = [
+              {
+                id: 'q1',
+                deckId: 'd1',
+                type: 'choice',
+                stem: 'HTTP 默认端口是？',
+                options: ['80', '443', '22'],
+                answer: 'A',
+                explanation: '',
+              },
+              {
+                id: 'q2',
+                deckId: 'd1',
+                type: 'written',
+                stem: '简述三次握手',
+                options: [],
+                answer: 'SYN、SYN+ACK、ACK',
+                explanation: '',
+              },
+            ];
+            s.attempts = [];
+          }, 'test:seed');
+
+          mountQuiz(root);
+
+          /* ---------- 1. 开始页 ---------- */
+          check('显示题库名', root.textContent.includes('测试题库'));
+          check('显示总题数', root.textContent.includes('共 2 题'), root.textContent.slice(0, 60));
+          check('没有错题时「只练错题」禁用', root.querySelector('[data-action="start-wrong"]').disabled);
+
+          /* ---------- 2. 全部答对 ---------- */
+          const runAll = (mode) => {
+            let guard = 0;
+            while (!root.querySelector('.quiz--done') && guard < 10) {
+              guard += 1;
+              const stem = root.querySelector('.quiz__stem')?.textContent ?? '';
+              const question = state.questions.find((item) => item.stem === stem);
+              if (!question) break;
+
+              if (question.type === 'choice') {
+                const right = question.options.indexOf(correctOptionText(question));
+                const pick = mode === 'correct' ? right : (right + 1) % question.options.length;
+                root.querySelector(`.quiz__option[data-index="${pick}"]`).click();
+                root.querySelector('[data-action="next"]').click();
+              } else {
+                root.querySelector('[data-action="reveal"]').click();
+                root
+                  .querySelector(mode === 'correct' ? '[data-action="mark-ok"]' : '[data-action="mark-bad"]')
+                  .click();
+              }
+            }
+          };
+
+          root.querySelector('[data-action="start-all"]').click();
+          check('进入答题界面', !!root.querySelector('.quiz__progress'));
+          check('显示第一题', !!root.querySelector('.quiz__stem'));
+          check(
+            '第一题渲染出可作答的内容',
+            root.querySelectorAll('.quiz__option').length === 3 ||
+              !!root.querySelector('[data-action="reveal"]'),
+          );
+
+          runAll('correct');
+          check('答完显示结果页', !!root.querySelector('.quiz--done'));
+          check('结果是 2 / 2', root.querySelector('.quiz__score').textContent.includes('2 / 2'), root.querySelector('.quiz__score').textContent);
+          check('写入 2 条作答记录', state.attempts.length === 2, `len=${state.attempts.length}`);
+          check(
+            '作答记录都标记为正确',
+            state.attempts.every((attempt) => attempt.correct === true),
+          );
+
+          /* ---------- 3. 全部答错 ---------- */
+          root.querySelector('[data-action="restart"]').click();
+          check('回到开始页', !!root.querySelector('.quiz--idle'));
+
+          root.querySelector('[data-action="start-all"]').click();
+          runAll('wrong');
+          check('全错后结果 0 / 2', root.querySelector('.quiz__score').textContent.includes('0 / 2'), root.querySelector('.quiz__score').textContent);
+          check('作答记录累加到 4 条', state.attempts.length === 4, `len=${state.attempts.length}`);
+
+          /* ---------- 4. 错题本 ---------- */
+          root.querySelector('[data-action="restart"]').click();
+          check('开始页显示错题 2 道', root.textContent.includes('错题 2 道'), root.textContent.slice(0, 80));
+          check('「只练错题」可用', !root.querySelector('[data-action="start-wrong"]').disabled);
+
+          root.querySelector('[data-action="start-wrong"]').click();
+          check('只练错题能开局', !!root.querySelector('.quiz__progress'));
+
+          /* ---------- 5. 答对后错题消除 ---------- */
+          root.querySelector('[data-action="restart"]').click();
+          root.querySelector('[data-action="start-all"]').click();
+          runAll('correct');
+          root.querySelector('[data-action="restart"]').click();
+          check('答对后错题清零', root.textContent.includes('错题 0 道'), root.textContent.slice(0, 80));
+        } catch (err) {
+          log.push(`FAIL 抛出异常 :: ${err.message}`);
+        }
+
+        reset();
+        document.getElementById('out').textContent = log.join('\n');
+      }
+
+      run();
+    </script>
+  </body>
+</html>

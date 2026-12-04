@@ -10,6 +10,7 @@
     <link rel="stylesheet" href="/src/styles/todos.css" />
     <link rel="stylesheet" href="/src/styles/questions.css" />
     <link rel="stylesheet" href="/src/styles/settings.css" />
+    <link rel="stylesheet" href="/src/styles/quiz.css" />
   </head>
   <body>
     <div class="app">
@@ -49,11 +50,7 @@
         </section>
 
         <section class="view" data-view="quiz">
-          <div class="placeholder">
-            <h2>答题</h2>
-            <p>选择题自动判分、书面题批改、错题记录与复习。</p>
-            <p class="placeholder__stage">计划在阶段 5 实现</p>
-          </div>
+          <div class="quiz" id="quiz-root"></div>
         </section>
 
         <section class="view" data-view="chat">

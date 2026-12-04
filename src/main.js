@@ -4,6 +4,7 @@ import { mountMemoryCards } from './features/memory-cards/index.js';
 import { mountTodos } from './features/todos/index.js';
 import { mountQuestions } from './features/questions/index.js';
 import { mountSettings } from './features/settings/index.js';
+import { mountQuiz } from './features/quiz/index.js';
 
 const navEl = document.getElementById('app-nav');
 const statusEl = document.getElementById('app-status');
@@ -64,6 +65,9 @@ mountQuestions(document.getElementById('library-root'), {
 
 // 设置视图
 mountSettings(document.getElementById('settings-root'));
+
+// 答题视图
+mountQuiz(document.getElementById('quiz-root'));
 
 setView('home');
 
