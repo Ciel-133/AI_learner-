@@ -11,7 +11,7 @@
     <pre id="out" style="margin-top:16px"></pre>
 
     <script type="module">
-      import { state, flush } from '/src/store.js';
+      import { reset, state, flush } from '/src/store.js';
       import { mountMemoryCards } from '/src/features/memory-cards/index.js';
 
       const log = [];
@@ -21,6 +21,8 @@
       function run() {
         // 删除用到的确认框，无头环境下默认返回 false
         window.confirm = () => true;
+        // 每次跑测试都从零开始，不受上一次残留存档影响
+        reset();
 
         const stage = document.getElementById('stage');
         const dialog = () => document.querySelector('dialog');
@@ -77,8 +79,7 @@
           log.push(`FAIL 抛出异常 :: ${err.message}`);
         }
 
-        // 清掉测试写入的存档，避免污染真实页面
-        localStorage.removeItem('ai-learn::state');
+        reset();
         document.getElementById('out').textContent = log.join('\n');
         window.__smokeDone = true;
       }

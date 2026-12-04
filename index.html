@@ -8,6 +8,7 @@
     <link rel="stylesheet" href="/src/styles/layout.css" />
     <link rel="stylesheet" href="/src/styles/cards.css" />
     <link rel="stylesheet" href="/src/styles/todos.css" />
+    <link rel="stylesheet" href="/src/styles/questions.css" />
   </head>
   <body>
     <div class="app">
@@ -43,11 +44,7 @@
         </section>
 
         <section class="view" data-view="library">
-          <div class="placeholder">
-            <h2>题库</h2>
-            <p>导入知识库 / 题库、卡片式浏览与编辑。</p>
-            <p class="placeholder__stage">计划在阶段 4 实现</p>
-          </div>
+          <div class="library" id="library-root"></div>
         </section>
 
         <section class="view" data-view="quiz">

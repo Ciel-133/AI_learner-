@@ -11,7 +11,7 @@
     <pre id="out" style="margin-top:16px"></pre>
 
     <script type="module">
-      import { state, flush } from '/src/store.js';
+      import { reset, state, flush } from '/src/store.js';
       import { mountMemoryCards } from '/src/features/memory-cards/index.js';
       import { mountTodos } from '/src/features/todos/index.js';
 
@@ -21,6 +21,8 @@
 
       function run() {
         window.confirm = () => true;
+        // 每次跑测试都从零开始，不受上一次残留存档影响
+        reset();
 
         const stage = document.getElementById('stage');
         const hint = document.getElementById('stage-hint');
@@ -107,7 +109,7 @@
           log.push(`FAIL 抛出异常 :: ${err.message}`);
         }
 
-        localStorage.removeItem('ai-learn::state');
+        reset();
         document.getElementById('out').textContent = log.join('\n');
       }
 

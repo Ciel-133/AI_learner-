@@ -2,6 +2,7 @@ import { state, flush, getStorageInfo, reset, subscribe } from './store.js';
 import { formatBytes } from './lib/utils.js';
 import { mountMemoryCards } from './features/memory-cards/index.js';
 import { mountTodos } from './features/todos/index.js';
+import { mountQuestions } from './features/questions/index.js';
 
 const navEl = document.getElementById('app-nav');
 const statusEl = document.getElementById('app-status');
@@ -53,6 +54,9 @@ document.getElementById('btn-reset')?.addEventListener('click', () => {
 const stageEl = document.getElementById('stage');
 mountMemoryCards(stageEl);
 mountTodos(stageEl);
+
+// 题库视图
+mountQuestions(document.getElementById('library-root'));
 
 setView('home');
 
