@@ -36,6 +36,14 @@ const EXTRACT_PROMPT = `你是题库整理助手。用户给你若干条带编�
 - answer 必须来自材料本身，材料里没有就留空字符串，绝不编造。
 - stem 要自包含，不许出现「上面提到」「同上」这类指代。
 
+【绝对不要出下面这种废题】
+× 「本章节涉及的术语是什么？ A 术语 B 词汇」—— 答案就写在题干里，等于送分
+× 「该语言代码是什么？」—— 脱离材料、没有上下文
+× 「以上哪个说法正确？」—— 指代不明
+
+自查标准：遮住答案，从题干能答出来；遮住题干，光看答案不知道问的是什么。
+某一条材料实在无法出成有意义的题目，宁可跳过，也不要硬凑一道废题。
+
 只输出 JSON 数组，不要解释，不要代码围栏：
 [{"src":1,"stem":"题干","options":[],"answer":"答案"}]`;
 
@@ -152,7 +160,15 @@ function pickRandom(items, count) {
   return shuffle(items).slice(0, count);
 }
 
-export async function extractQuestions({ text, mentor, professor, onProgress, signal }) {
+export async function extractQuestions({
+  text,
+  mentor,
+  professor,
+  extractWith = 'auto',
+  rounds = 0,
+  onProgress,
+  signal,
+}) {
   const rule = ruleExtract(text);
   if (rule) {
     const built = buildQuestionsFromRows(rule);
@@ -160,6 +176,7 @@ export async function extractQuestions({ text, mentor, professor, onProgress, si
       questions: built.questions,
       stats: {
         kind: 'rule',
+        engine: 'rule',
         units: rule.length,
         batches: 0,
         agreed: rule.length,
@@ -174,9 +191,17 @@ export async function extractQuestions({ text, mentor, professor, onProgress, si
     };
   }
 
+  // 决定用哪个模型提炼：教授更准，但花钱；导师免费但容易出废题
+  const useProfessor =
+    extractWith === 'professor' || (extractWith !== 'mentor' && available(professor));
+  const engine = useProfessor ? professor : mentor;
+  // 教授直出时默认只跑一遍（再投票就是给同一句话付三次钱）
+  const voteRounds = rounds > 0 ? rounds : useProfessor ? 1 : VOTE_ROUNDS;
+
   const { kind, units } = segmentText(text);
   const stats = {
     kind,
+    engine: useProfessor ? 'professor' : 'mentor',
     units: units.length,
     batches: 0,
     agreed: 0,
@@ -194,7 +219,7 @@ export async function extractQuestions({ text, mentor, professor, onProgress, si
   const batches = batchUnits(units, UNIT_BATCH);
   stats.batches = batches.length;
 
-  const voteTotal = batches.length * VOTE_ROUNDS;
+  const voteTotal = batches.length * voteRounds;
   let voted = 0;
   const tick = () => {
     voted += 1;
@@ -203,10 +228,10 @@ export async function extractQuestions({ text, mentor, professor, onProgress, si
 
   /* ---------- 1. 导师跑三遍 ---------- */
   const votes = new Map();
-  for (let round = 0; round < VOTE_ROUNDS; round += 1) {
+  for (let round = 0; round < voteRounds; round += 1) {
     for (let index = 0; index < batches.length; index += 1) {
       const offset = index * UNIT_BATCH;
-      const items = await askExtract(mentor, batches[index], offset, signal);
+      const items = await askExtract(engine, batches[index], offset, signal);
       for (const item of items) {
         const src = Number(item.src);
         if (!src) continue;
@@ -229,7 +254,10 @@ export async function extractQuestions({ text, mentor, professor, onProgress, si
     const distinct = new Set(answers.map(normalizeText));
 
     if (!stem) continue;
-    if (answers.length >= 2 && distinct.size === 1) {
+    if (voteRounds === 1) {
+      // 单遍模式（教授直出）：不做投票，否则每条都会被算成「分歧」
+      if (answers.length) agreed.push({ src, unit, stem, answer: answers[0] });
+    } else if (answers.length >= 2 && distinct.size === 1) {
       agreed.push({ src, unit, stem, answer: answers[0] });
     } else {
       disputed.push({ src, unit, stem, candidates: [...new Set(answers)] });
@@ -260,7 +288,7 @@ export async function extractQuestions({ text, mentor, professor, onProgress, si
   }
 
   /* ---------- 4. 抽检复核，抓「一致地错」 ---------- */
-  if (agreed.length && available(professor)) {
+  if (!useProfessor && agreed.length && available(professor)) {
     const sample = pickSample(agreed, SAMPLE_RATE, SAMPLE_CAP);
     const sampleBatches = batchUnits(sample, UNIT_BATCH);
     const tickSample = makeReporter(onProgress, '教授抽检', sampleBatches.length);

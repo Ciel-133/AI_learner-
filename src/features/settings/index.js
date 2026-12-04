@@ -109,6 +109,27 @@ function render() {
         <span class="settings__result" id="test-professor-result"></span>
       </p>
 
+      <h3 class="settings__group">提炼设置</h3>
+      <label class="field">
+        <span class="field__label">用什么模型提炼题目</span>
+        <select class="field__input" id="extract-with">
+          <option value="auto"${
+            (state.settings.extract?.with ?? 'auto') === 'auto' ? ' selected' : ''
+          }>自动（配了教授就用教授）</option>
+          <option value="professor"${
+            state.settings.extract?.with === 'professor' ? ' selected' : ''
+          }>只用教授（更准、花钱）</option>
+          <option value="mentor"${
+            state.settings.extract?.with === 'mentor' ? ' selected' : ''
+          }>只用导师（免费、容易出废题）</option>
+        </select>
+      </label>
+      <label class="field">
+        <span class="field__label">投票遍数（0 = 自动：教授 1 遍、导师 3 遍）</span>
+        <input class="field__input" id="extract-rounds" type="number" min="0" max="5"
+          value="${Number(state.settings.extract?.rounds ?? 0)}" />
+      </label>
+
       <div class="dialog__actions">
         <button type="button" class="btn btn--accent" data-action="save">保存设置</button>
       </div>
@@ -126,6 +147,10 @@ function save() {
     s.settings.professor.model = read('#professor-model');
     // 留空表示不改动已保存的 key，避免误清
     if (nextKey) s.settings.professor.apiKey = nextKey;
+    s.settings.extract = {
+      with: rootEl.querySelector('#extract-with')?.value ?? 'auto',
+      rounds: Math.max(0, Number(rootEl.querySelector('#extract-rounds')?.value) || 0),
+    };
   }, 'settings:save');
 
   render();

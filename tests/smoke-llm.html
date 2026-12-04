@@ -320,6 +320,33 @@
             calls.slice(callStart).every((call) => JSON.parse(call.init.body).max_tokens === 8192),
           );
 
+          /* ---------- 7.5 改用教授提炼 ---------- */
+          const profStart = calls.length;
+          const viaProfessor = await extractQuestions({
+            text: ['1. 甲项', '2. 乙项', '3. 丙项', '4. 丁项'].join('\n'),
+            mentor: { baseURL: 'http://127.0.0.1:11434/v1', model: 'qwen3.5:9b' },
+            professor: { baseURL: 'https://x/v1', model: 'm', apiKey: 'k' },
+          });
+          check(
+            '配了教授时自动改用教授提炼',
+            viaProfessor.stats.engine === 'professor',
+            viaProfessor.stats.engine,
+          );
+          check(
+            '教授直出只跑一遍、不做投票',
+            viaProfessor.stats.agreed === 4 && viaProfessor.stats.disputed === 0,
+            `agreed=${viaProfessor.stats.agreed} disputed=${viaProfessor.stats.disputed}`,
+          );
+          const profExtractCalls = calls
+            .slice(profStart)
+            .filter((call) => JSON.parse(call.init.body).messages[0].content.includes('src 字段'));
+          check('提炼请求只发一次', profExtractCalls.length === 1, `n=${profExtractCalls.length}`);
+          check(
+            '教授直出时不做自我抽检',
+            viaProfessor.stats.sampleChecked === 0,
+            `sample=${viaProfessor.stats.sampleChecked}`,
+          );
+
           /* ---------- 8. 切分与干扰项去重 ---------- */
           const tableSeg = segmentText(
             Array.from({ length: 20 }, (_, i) => `Ctrl+${i} 功能${i}`).join('\n'),

@@ -647,7 +647,11 @@ async function analyzeSource(id) {
     const units = segmentText(source.text).units.length;
     const batches = Math.max(1, Math.ceil(units / 40));
     const go = confirm(
-      `这份材料没被识别成「标记 + 说明」的对照表，只能走模型提炼：\n\n` +
+      `这份材料没被识别成「标记 + 说明」的对照表，只能走模型提炼（${
+        (state.settings.extract?.with ?? 'auto') === 'mentor' || !ready(professor)
+          ? '导师'
+          : '教授'
+      }）：\n\n` +
         `· 材料约 ${units} 条，分 ${batches} 批\n` +
         `· 导师要跑 3 遍 ≈ ${batches * 3} 次本地请求\n` +
         `· 之后还要生成干扰项，总共可能要几分钟\n\n` +
@@ -677,6 +681,8 @@ async function analyzeSource(id) {
       text: source.text,
       mentor,
       professor: ready(professor) ? professor : null,
+      extractWith: state.settings.extract?.with ?? 'auto',
+      rounds: state.settings.extract?.rounds ?? 0,
       signal: controller.signal,
       onProgress: ({ phase, done, total }) => setProgress(`${phase}：${done} / ${total}`),
     });
@@ -712,7 +718,11 @@ async function analyzeSource(id) {
         stats.written
       } 道。</p>
       <ul class="analysis">
-        <li><span>生成方式</span>${stats.kind === 'rule' ? '规则直出 · 0 请求' : '模型提炼'}</li>
+        <li><span>生成方式</span>${
+          stats.kind === 'rule'
+            ? '规则直出 · 0 请求'
+            : `模型提炼（${stats.engine === 'professor' ? '教授' : '导师'}）`
+        }</li>
         <li><span>材料条目</span>${stats.units}</li>
         <li><span>导师三遍一致</span>${stats.agreed}</li>
         <li><span>分歧交教授</span>${stats.disputed} → 采纳 ${stats.resolved}</li>
