@@ -117,6 +117,20 @@
           check('容忍前后废话', chatty.length === 1, `len=${chatty.length}`);
           check('坏 JSON 返回空数组', parseJsonArray('[{oops}]').length === 0);
           check('不是数组也返回空', parseJsonArray('{"stem":"x"}').length === 0);
+          check(
+            '截断输出能抢救回完整对象',
+            parseJsonArray('[{"stem":"a"},{"stem":"b"}').length === 2,
+            `len=${parseJsonArray('[{"stem":"a"},{"stem":"b"}').length}`,
+          );
+          check(
+            '末尾半截对象丢掉、其余保留',
+            parseJsonArray('[{"stem":"a"},{"stem":"b","options":["x"').length === 1,
+            `len=${parseJsonArray('[{"stem":"a"},{"stem":"b","options":["x"').length}`,
+          );
+          check(
+            '字符串里的花括号不干扰抢救',
+            parseJsonArray('[{"stem":"含 } 的题","answer":"x"},{"stem":"b"}').length === 2,
+          );
 
           /* ---------- 4. 题目归一 ---------- */
           const normalized = normalizeQuestions([

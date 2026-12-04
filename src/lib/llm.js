@@ -14,6 +14,7 @@ export async function chat({
   messages,
   temperature = 0.2,
   maxTokens,
+  reasoningEffort,
   signal,
 }) {
   if (!baseURL) throw new Error('没有配置接口地址');
@@ -32,6 +33,9 @@ export async function chat({
       stream: false,
       // 不显式给上限时按服务商默认（DeepSeek 是 4096），长输出会被截断
       ...(maxTokens ? { max_tokens: maxTokens } : {}),
+      // 本地推理模型（如 qwen3.5）默认会先生成一大段思考，思考会把 max_tokens
+      // 烧光导致正文为空。Ollama 认这个字段，传 none 即关掉。
+      ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
     }),
     signal,
   });

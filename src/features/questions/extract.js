@@ -135,15 +135,70 @@ export function parseJsonArray(text) {
   if (!raw) return [];
 
   const start = raw.indexOf('[');
-  const end = raw.lastIndexOf(']');
-  if (start === -1 || end === -1 || end < start) return [];
+  if (start === -1) return [];
+  const payload = raw.slice(start);
 
-  try {
-    const parsed = JSON.parse(raw.slice(start, end + 1));
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
+  // 先按完整数组解析
+  const end = payload.lastIndexOf(']');
+  if (end > 0) {
+    const direct = tryParse(payload.slice(0, end + 1));
+    if (Array.isArray(direct)) return direct;
   }
+
+  // 走到这里说明数组是坏的（最常见是被 max_tokens 截断，结尾没有 ]）。
+  // 这时不能整段丢弃，要把还完整的对象一个个捞出来。
+  return salvageObjects(payload);
+}
+
+function tryParse(text) {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
+
+/** 用花括号配对把完整的对象捞出来，截断点之后的半截对象直接丢掉 */
+function salvageObjects(payload) {
+  const out = [];
+  let depth = 0;
+  let begin = -1;
+  let inString = false;
+  let escaped = false;
+
+  for (let index = 0; index < payload.length; index += 1) {
+    const char = payload[index];
+
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (char === '\\') escaped = true;
+      else if (char === '"') inString = false;
+      continue;
+    }
+
+    if (char === '"') {
+      inString = true;
+      continue;
+    }
+
+    if (char === '{') {
+      if (depth === 0) begin = index;
+      depth += 1;
+      continue;
+    }
+
+    if (char === '}') {
+      depth -= 1;
+      if (depth === 0 && begin !== -1) {
+        const parsed = tryParse(payload.slice(begin, index + 1));
+        if (parsed && typeof parsed === 'object') out.push(parsed);
+        begin = -1;
+      }
+      if (depth < 0) depth = 0;
+    }
+  }
+
+  return out;
 }
 
 /** 把模型给的东西洗成我们的题目结构，字段对不上的条目直接丢掉 */
