@@ -554,8 +554,9 @@ async function analyzeSource(id) {
       const target = s.sources.find((item) => item.id === id);
       if (target) {
         target.status = 'parsed';
-        target.questionCount = extracted.length;
-        target.text = ''; // 提炼完就不再占地方
+        target.questionCount = (target.questionCount ?? 0) + extracted.length;
+        // 原文留着：提不全时可以再点一次补齐，或者换模型重跑。
+        // 想去掉占用，在文件列表里删掉这条记录即可。
       }
       for (const item of extracted) {
         s.questions.push({ id: uid('q'), ...item, createdAt: now, updatedAt: now });
