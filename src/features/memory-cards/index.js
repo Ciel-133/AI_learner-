@@ -6,43 +6,65 @@
  * x / y 是相对舞台左上角的像素坐标，拖拽结束才落盘。
  */
 import { state, update, uid } from '../../store.js';
+import { createDialog } from '../../lib/dialog.js';
+import { escapeHtml, formatTime } from '../../lib/utils.js';
+import {
+  addToolbarButton,
+  clampIntoContainer,
+  ensureToolbar,
+  findFreeSlot,
+  makeDraggable,
+  refreshStageHint,
+} from '../../lib/stage-layer.js';
 
-const CARD_W = 200;
-const CARD_H = 140;
-const GAP = 16;
-const DRAG_THRESHOLD = 4;
+const CARD_SIZE = { width: 200, height: 140 };
 
 let stageEl = null;
 let layerEl = null;
-let hintEl = null;
-let dialogEl = null;
-let contentEl = null;
-
-/** 弹窗当前打开的卡片 id；null 表示“新建” */
+let dialog = null;
+/** 弹窗当前打开的卡片 id；null 表示「新建」 */
 let currentId = null;
-/** 拖拽刚结束时要吃掉随后那次 click，避免误触发放大 */
-let lastDragMoved = false;
+const elements = new Map();
 
 export function mountMemoryCards(stage) {
   if (!stage) return;
   stageEl = stage;
-  hintEl = stage.querySelector('#stage-hint');
 
-  const toolbar = document.createElement('div');
-  toolbar.className = 'stage__toolbar';
-  const newBtn = document.createElement('button');
-  newBtn.type = 'button';
-  newBtn.className = 'btn btn--accent';
-  newBtn.textContent = '＋ 记忆卡片';
-  newBtn.addEventListener('click', () => openEditor(null));
-  toolbar.append(newBtn);
-  stage.append(toolbar);
+  addToolbarButton(ensureToolbar(stage), '＋ 记忆卡片', () => openEditor(null));
 
   layerEl = document.createElement('div');
   layerEl.className = 'card-layer';
   stage.append(layerEl);
 
-  buildDialog();
+  dialog = createDialog({
+    onAction: (action) => {
+      switch (action) {
+        case 'close':
+          dialog.close();
+          break;
+        case 'edit':
+          openEditor(currentId);
+          break;
+        case 'save':
+          saveCard();
+          break;
+        case 'cancel':
+          if (currentId) openViewer(currentId);
+          else dialog.close();
+          break;
+        case 'delete':
+          removeCard(currentId);
+          break;
+        default:
+          break;
+      }
+    },
+    onClose: () => {
+      currentId = null;
+      render();
+    },
+  });
+
   window.addEventListener('resize', handleResize);
   render();
 }
@@ -52,8 +74,15 @@ export function mountMemoryCards(stage) {
 function render() {
   if (!layerEl) return;
   layerEl.textContent = '';
-  for (const card of state.cards) layerEl.append(createCardEl(card));
-  if (hintEl) hintEl.hidden = state.cards.length > 0;
+  elements.clear();
+
+  for (const card of state.cards) {
+    const el = createCardEl(card);
+    elements.set(card.id, el);
+    layerEl.append(el);
+  }
+
+  refreshStageHint(stageEl);
 }
 
 function createCardEl(card) {
@@ -75,11 +104,13 @@ function createCardEl(card) {
 
   el.append(title, body);
 
-  el.addEventListener('pointerdown', (event) => startDrag(event, card, el));
-  el.addEventListener('click', () => {
-    if (lastDragMoved) return;
-    openViewer(card.id);
+  makeDraggable(el, {
+    container: stageEl,
+    item: card,
+    onClick: () => openViewer(card.id),
+    onDragEnd: () => update(() => {}, 'memory-cards:drag'),
   });
+
   el.addEventListener('keydown', (event) => {
     if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault();
@@ -90,148 +121,14 @@ function createCardEl(card) {
   return el;
 }
 
-/* ---------------- 拖拽 ---------------- */
-
-function startDrag(event, card, el) {
-  if (event.button !== 0) return;
-  lastDragMoved = false;
-
-  const rect = stageEl.getBoundingClientRect();
-  const startX = event.clientX;
-  const startY = event.clientY;
-  const originX = card.x;
-  const originY = card.y;
-  const width = el.offsetWidth;
-  const height = el.offsetHeight;
-  let moved = false;
-
-  el.setPointerCapture(event.pointerId);
-
-  const onMove = (moveEvent) => {
-    const dx = moveEvent.clientX - startX;
-    const dy = moveEvent.clientY - startY;
-    if (!moved && Math.hypot(dx, dy) < DRAG_THRESHOLD) return;
-    moved = true;
-    el.classList.add('is-dragging');
-
-    // 只在舞台范围内移动，避免卡片被拖出可视区后再也点不到
-    card.x = clamp(Math.round(originX + dx), 0, Math.max(0, rect.width - width));
-    card.y = clamp(Math.round(originY + dy), 0, Math.max(0, rect.height - height));
-    el.style.left = `${card.x}px`;
-    el.style.top = `${card.y}px`;
-  };
-
-  const finish = () => {
-    el.removeEventListener('pointermove', onMove);
-    el.removeEventListener('pointerup', finish);
-    el.removeEventListener('pointercancel', finish);
-    el.classList.remove('is-dragging');
-
-    if (moved) {
-      lastDragMoved = true;
-      // 空 mutator：位置已经原地改好，这里只需要落盘 + 通知
-      update(() => {}, 'memory-cards:drag');
-    }
-  };
-
-  el.addEventListener('pointermove', onMove);
-  el.addEventListener('pointerup', finish);
-  el.addEventListener('pointercancel', finish);
-}
-
-function handleResize() {
-  // 窗口变小后把越界的卡片拉回来
-  const rect = stageEl.getBoundingClientRect();
-  let changed = false;
-  for (const card of state.cards) {
-    const maxX = Math.max(0, rect.width - CARD_W);
-    const maxY = Math.max(0, rect.height - CARD_H);
-    const nx = clamp(card.x, 0, maxX);
-    const ny = clamp(card.y, 0, maxY);
-    if (nx !== card.x || ny !== card.y) {
-      card.x = nx;
-      card.y = ny;
-      changed = true;
-    }
-  }
-  if (changed) {
-    update(() => {}, 'memory-cards:resize');
-    render();
-  }
-}
-
-/** 新卡片按网格顺序铺开，铺满一屏后回到左上角 */
-function nextPosition() {
-  const rect = stageEl?.getBoundingClientRect() ?? { width: 1200, height: 700 };
-  const columns = Math.max(1, Math.floor((rect.width - GAP) / (CARD_W + GAP)));
-  const index = state.cards.length;
-  let x = GAP + (index % columns) * (CARD_W + GAP);
-  let y = GAP + Math.floor(index / columns) * (CARD_H + GAP);
-  if (y + CARD_H > rect.height) {
-    x = GAP;
-    y = GAP;
-  }
-  return { x, y };
-}
-
 /* ---------------- 弹窗 ---------------- */
-
-function buildDialog() {
-  dialogEl = document.createElement('dialog');
-  dialogEl.className = 'dialog';
-  dialogEl.innerHTML = `
-    <div class="dialog__inner">
-      <button type="button" class="dialog__close" data-action="close" aria-label="关闭">×</button>
-      <div class="dialog__content"></div>
-    </div>`;
-  contentEl = dialogEl.querySelector('.dialog__content');
-  document.body.append(dialogEl);
-
-  dialogEl.addEventListener('click', handleDialogClick);
-  dialogEl.addEventListener('close', () => {
-    currentId = null;
-    render();
-  });
-}
-
-function handleDialogClick(event) {
-  // 点遮罩关闭
-  if (event.target === dialogEl) {
-    dialogEl.close();
-    return;
-  }
-
-  const action = event.target.closest('[data-action]')?.dataset.action;
-  if (!action) return;
-
-  switch (action) {
-    case 'close':
-      dialogEl.close();
-      break;
-    case 'edit':
-      openEditor(currentId);
-      break;
-    case 'save':
-      saveCard();
-      break;
-    case 'cancel':
-      if (currentId) openViewer(currentId);
-      else dialogEl.close();
-      break;
-    case 'delete':
-      removeCard(currentId);
-      break;
-    default:
-      break;
-  }
-}
 
 function openViewer(id) {
   const card = state.cards.find((item) => item.id === id);
   if (!card) return;
   currentId = id;
 
-  contentEl.innerHTML = `
+  dialog.open(`
     <h2 class="dialog__title">${escapeHtml(card.title || '无标题')}</h2>
     <p class="dialog__meta">创建于 ${formatTime(card.createdAt)}${
       card.updatedAt && card.updatedAt !== card.createdAt
@@ -242,16 +139,14 @@ function openViewer(id) {
     <div class="dialog__actions">
       <button type="button" class="btn btn--danger" data-action="delete">删除</button>
       <button type="button" class="btn btn--accent" data-action="edit">编辑</button>
-    </div>`;
-
-  if (!dialogEl.open) dialogEl.showModal();
+    </div>`);
 }
 
 function openEditor(id) {
   const card = id ? state.cards.find((item) => item.id === id) : null;
   currentId = card ? card.id : null;
 
-  contentEl.innerHTML = `
+  dialog.open(`
     <h2 class="dialog__title">${card ? '编辑记忆卡片' : '新建记忆卡片'}</h2>
     <label class="field">
       <span class="field__label">标题</span>
@@ -266,15 +161,16 @@ function openEditor(id) {
     <div class="dialog__actions">
       <button type="button" class="btn" data-action="cancel">取消</button>
       <button type="button" class="btn btn--accent" data-action="save">保存</button>
-    </div>`;
+    </div>`);
 
-  if (!dialogEl.open) dialogEl.showModal();
-  contentEl.querySelector('#note-title')?.focus();
+  dialog.content.querySelector('#note-title')?.focus();
 }
 
 function saveCard() {
-  const titleInput = contentEl.querySelector('#note-title');
-  const bodyInput = contentEl.querySelector('#note-body');
+  const titleInput = dialog.content.querySelector('#note-title');
+  const bodyInput = dialog.content.querySelector('#note-body');
+  if (!titleInput || !bodyInput) return;
+
   const title = titleInput.value.trim();
   const body = bodyInput.value.trim();
 
@@ -292,7 +188,12 @@ function saveCard() {
       card.updatedAt = Date.now();
     }, 'memory-cards:update');
   } else {
-    const { x, y } = nextPosition();
+    const { x, y } = findFreeSlot({
+      container: stageEl,
+      // 把待办也算进去，避免新建卡片压在待办上
+      items: [...state.cards, ...state.todos],
+      size: CARD_SIZE,
+    });
     const now = Date.now();
     const card = { id: uid('card'), title, body, x, y, createdAt: now, updatedAt: now };
     update((s) => s.cards.push(card), 'memory-cards:add');
@@ -314,31 +215,15 @@ function removeCard(id) {
   }, 'memory-cards:delete');
 
   currentId = null;
-  dialogEl.close();
+  dialog.close();
   render();
 }
 
-/* ---------------- 小工具 ---------------- */
+/* ---------------- 窗口缩放 ---------------- */
 
-function clamp(value, min, max) {
-  return Math.min(Math.max(value, min), max);
-}
-
-function escapeHtml(text) {
-  return String(text ?? '')
-    .replaceAll('&', '&amp;')
-    .replaceAll('<', '&lt;')
-    .replaceAll('>', '&gt;')
-    .replaceAll('"', '&quot;')
-    .replaceAll("'", '&#39;');
-}
-
-function formatTime(timestamp) {
-  if (!timestamp) return '未知时间';
-  return new Date(timestamp).toLocaleString('zh-CN', {
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
+function handleResize() {
+  if (clampIntoContainer(stageEl, state.cards, elements)) {
+    update(() => {}, 'memory-cards:resize');
+    render();
+  }
 }

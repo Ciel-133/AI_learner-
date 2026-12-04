@@ -12,7 +12,7 @@
 | 4 | 题库：导入知识库 / 题库，填色分割视图，卡片式浏览编辑 | 待实现 |
 | 5 | 问老师：对话后经教授审核，可加入题库 | 待实现 |
 | 6 | 记忆卡片 | ✅ 已完成 |
-| 7 | 待办 / 计划 | 待实现 |
+| 7 | 待办 / 计划 | ✅ 已完成 |
 
 ## 开发
 
@@ -48,12 +48,18 @@ index.html              单页入口 + 主界面外壳
 src/
   main.js               导航与视图切换
   store.js              全局状态 + localStorage 持久化层
+  lib/
+    utils.js            与业务无关的小工具（clamp / escapeHtml / 时间与体积格式化）
+    dialog.js           通用弹窗外壳 + data-action 事件分发
+    stage-layer.js      舞台浮层：工具条、拖拽摆位、越界回收、空位查找
   features/
     memory-cards/       记忆卡片：新建 / 编辑 / 放大 / 拖拽摆位
+    todos/              待办计划：新建 / 勾选完成 / 编辑 / 拖拽摆位
   styles/
     base.css            设计变量与基础重置
     layout.css          顶栏、视图容器、主界面舞台
     cards.css           记忆卡片与弹窗
+    todos.css           待办卡片
 scripts/
   smoke.mjs             无头浏览器冒烟测试运行器
 tests/

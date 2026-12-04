@@ -1,5 +1,7 @@
 import { state, flush, getStorageInfo, reset, subscribe } from './store.js';
+import { formatBytes } from './lib/utils.js';
 import { mountMemoryCards } from './features/memory-cards/index.js';
+import { mountTodos } from './features/todos/index.js';
 
 const navEl = document.getElementById('app-nav');
 const statusEl = document.getElementById('app-status');
@@ -24,12 +26,6 @@ navEl.addEventListener('click', (event) => {
   if (btn) setView(btn.dataset.view);
 });
 
-function formatBytes(bytes) {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / 1024 / 1024).toFixed(2)} MB`;
-}
-
 function renderStatus() {
   const { bytes, lastSavedAt } = getStorageInfo();
   statusEl.textContent = `卡片 ${state.cards.length} · 题目 ${state.questions.length} · 待办 ${state.todos.length} · ${formatBytes(bytes)}`;
@@ -53,8 +49,10 @@ document.getElementById('btn-reset')?.addEventListener('click', () => {
   reset();
 });
 
-// 主界面特性：记忆卡片（待办计划将在阶段 3 挂到同一层）
-mountMemoryCards(document.getElementById('stage'));
+// 主界面特性：记忆卡片与待办计划共用同一个舞台层，挂载顺序决定工具条按钮顺序
+const stageEl = document.getElementById('stage');
+mountMemoryCards(stageEl);
+mountTodos(stageEl);
 
 setView('home');
 
