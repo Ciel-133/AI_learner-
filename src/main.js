@@ -57,7 +57,10 @@ mountMemoryCards(stageEl);
 mountTodos(stageEl);
 
 // 题库视图
-mountQuestions(document.getElementById('library-root'));
+mountQuestions(document.getElementById('library-root'), {
+  // 文件拖进来时自动切到题库视图
+  activate: () => setView('library'),
+});
 
 // 设置视图
 mountSettings(document.getElementById('settings-root'));

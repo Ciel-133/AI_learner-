@@ -244,6 +244,22 @@ select.field__input {
   outline-color: var(--accent);
 }
 
+/* 全窗口拖放遮罩：告诉用户「松手就行」，而不是让浏览器把页面替掉 */
+body.is-dropping-file::after {
+  content: '松开鼠标，把文件放进题库';
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: grid;
+  place-items: center;
+  background: rgba(18, 20, 26, 0.86);
+  border: 2px dashed var(--accent);
+  color: var(--accent);
+  font-size: 16px;
+  letter-spacing: 0.04em;
+  pointer-events: none;
+}
+
 .library__drop {
   margin-bottom: 14px;
   font-size: 12px;

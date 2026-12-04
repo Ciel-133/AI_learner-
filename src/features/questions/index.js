@@ -22,12 +22,15 @@ let dialog = null;
 let currentId = null;
 let currentSourceId = null;
 let fileInput = null;
+/** 拖进文件时用它把视图切到题库，由 main.js 注入 */
+let activate = null;
 /** 'all' | 'choice' | 'written' */
 let filter = 'all';
 
-export function mountQuestions(root) {
+export function mountQuestions(root, options = {}) {
   if (!root) return;
   rootEl = root;
+  activate = options.activate ?? null;
 
   dialog = createDialog({
     onAction: (action) => {
@@ -71,17 +74,29 @@ export function mountQuestions(root) {
     fileInput.value = '';
   });
 
-  // 文件可以直接拖到题库页面上
-  rootEl.addEventListener('dragover', (event) => {
+  // 拖放监听整个窗口，不只监听题库那一栏：
+  // 否则拖到页面其它位置时，浏览器会拿这个文件直接替掉当前页面，App 根本收不到事件。
+  const hasFiles = (event) => Array.from(event.dataTransfer?.types ?? []).includes('Files');
+
+  document.addEventListener('dragover', (event) => {
+    if (!hasFiles(event)) return;
     event.preventDefault();
-    rootEl.classList.add('is-drop-target');
+    document.body.classList.add('is-dropping-file');
   });
-  rootEl.addEventListener('dragleave', () => rootEl.classList.remove('is-drop-target'));
-  rootEl.addEventListener('drop', (event) => {
+
+  document.addEventListener('dragleave', (event) => {
+    // relatedTarget 为空才算真的离开页面，内部挪动不算
+    if (event.relatedTarget) return;
+    document.body.classList.remove('is-dropping-file');
+  });
+
+  document.addEventListener('drop', (event) => {
+    const files = event.dataTransfer?.files;
+    if (!files?.length) return;
     event.preventDefault();
-    rootEl.classList.remove('is-drop-target');
-    const file = event.dataTransfer?.files?.[0];
-    if (file) ingestFile(file);
+    document.body.classList.remove('is-dropping-file');
+    activate?.(); // 自动切到题库，不然用户看不出发生了什么
+    ingestFiles([...files]);
   });
 
   // 事件委派：列表会整体重绘，不给每张卡绑监听
@@ -130,7 +145,7 @@ function render() {
       </div>
     </div>
     ${sources}
-    <p class="library__drop">也可以把 txt / md / html 文件直接拖到这个页面上</p>
+    <p class="library__drop">把 txt / md / html 文件拖到窗口任意位置就能导入（docx / pdf 暂不支持，需要时告诉我加）</p>
     <div class="library__list">
       ${
         items.length
@@ -373,6 +388,12 @@ function exportJson() {
 }
 
 /* ---------------- 文件导入 ---------------- */
+
+async function ingestFiles(files) {
+  for (const file of files) {
+    await ingestFile(file);
+  }
+}
 
 export async function ingestFile(file) {
   try {
