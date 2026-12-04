@@ -1,8 +1,14 @@
 /**
  * 把非结构化的材料交给教授模型，提炼成题目。
  *
- * 材料往往比一次上下文能装下的多，所以先按字数切块、带重叠，避免题目被切断。
- * 模型被要求只输出 JSON 数组，解析失败时容错返回空数组（宁可少入题，不抛异常）。
+ * 三个直接影响「提不全」的坑，这里都处理了：
+ *
+ * 1. 不传 max_tokens 时按服务商默认（DeepSeek 是 4096）。一整套快捷键表
+ *    能出一两百道题，4096 token 装不下，后面直接被截断 —— 看起来就像模型偷懒。
+ *    所以这里显式把输出上限拉到 8192。
+ * 2. 表格材料每行都要出题，如果还要求生成 4 个选项，一题的 token 会翻三四倍。
+ *    所以规则里写明：表格类材料一律出书面题（答案就是对应关系），不造选项。
+ * 3. 块太大时一次响应装不下那么多行，所以表格类材料自动把块切小。
  */
 import { chat } from '../../lib/llm.js';
 
@@ -10,29 +16,42 @@ import { chat } from '../../lib/llm.js';
 const CHUNK_REMOTE = 6000;
 /** 本地小模型的上下文与注意力都有限，块要切得小得多 */
 const CHUNK_LOCAL = 2000;
+/** 表格类材料每行都要出题，块必须更小，否则一次响应装不下 */
+const CHUNK_TABLE = 2500;
 const OVERLAP = 300;
+/** 单次响应的输出上限，别让服务商默认值把结果截断 */
+const MAX_OUTPUT_TOKENS = 8192;
 
-/** 按接口地址判断是不是本地模型，给出建议的分块大小 */
-export function defaultChunkSize(config) {
-  const base = String(config?.baseURL ?? '').toLowerCase();
-  const isLocal = base.includes('127.0.0.1') || base.includes('localhost');
-  return isLocal ? CHUNK_LOCAL : CHUNK_REMOTE;
+const SYSTEM_PROMPT = `你是一个题库整理助手，负责把学习材料转换成可练习的题目。
+
+【第一优先级：覆盖度】
+- 材料如果是表格（快捷键表、参数表、对照表），**每一行都必须成为一道题**。
+- 不许挑选「有代表性的」；不许合并同类行；不许省略；不许总结成一句话。
+- 表格通常带分类列（例如「建模」「编辑」「视图」）。把分类写进题干，例如：
+  「【建模】挤出（Extrude）的快捷键是？」
+- 输出条数应当接近材料行数。宁可题目简单重复，也不要漏行。
+
+【题型选择】
+- 表格 / 对照关系 / 名词解释 → 一律输出**书面题**，options 留空数组，
+  answer 就填那一行的对应值。
+- 只有材料本身已经给了选项（A. B. C.）时才输出选择题，answer 填正确项的字母。
+
+【输出格式】
+只输出一个 JSON 数组，不要任何解释文字，不要 Markdown 代码围栏：
+[{"stem":"题干","options":[],"answer":"答案","explanation":"可选解析"}]
+
+【硬性要求】
+- stem 必须自包含，不许出现「上面提到」「同上」这类指代。
+- 材料里没有答案的字段留空字符串，绝不编造。
+- 确实没有可出题内容的块，输出 []。
+- 同一行不要重复输出。`;
+
+export function extractQuestions({ text, config, chunkSize, onProgress, signal }) {
+  return runExtraction({ text, config, chunkSize, onProgress, signal });
 }
 
-const SYSTEM_PROMPT = `你是一个题库整理助手。用户会给你一段学习材料（可能是教材、讲义或混合的题目）。
-请从中提炼出可以用于练习的题目。
-
-严格只输出一个 JSON 数组，不要写任何解释、不要用 Markdown 代码围栏。每个元素格式：
-{"stem":"题干","options":["选项一","选项二"],"answer":"答案","explanation":"解析"}
-
-规则：
-- 选择题把选项放进 options 数组（不带 A/B/C 字母），没有选项就留空数组表示书面题
-- 材料里没有明确答案时，answer 字段留空字符串，不要编造
-- 材料里确实没有可出题的内容时，输出 []
-- 题干要自包含，别出现「上文提到」这类指代`;
-
-export async function extractQuestions({ text, config, chunkSize, onProgress, signal }) {
-  const size = chunkSize ?? defaultChunkSize(config);
+async function runExtraction({ text, config, chunkSize, onProgress, signal }) {
+  const size = chunkSize ?? defaultChunkSize(config, text);
   const chunks = chunkText(text, size, OVERLAP);
   const collected = [];
 
@@ -40,6 +59,7 @@ export async function extractQuestions({ text, config, chunkSize, onProgress, si
     const raw = await chat({
       ...config,
       temperature: 0.1,
+      maxTokens: MAX_OUTPUT_TOKENS,
       signal,
       messages: [
         { role: 'system', content: SYSTEM_PROMPT },
@@ -50,7 +70,40 @@ export async function extractQuestions({ text, config, chunkSize, onProgress, si
     onProgress?.(index + 1, chunks.length);
   }
 
-  return normalizeQuestions(collected);
+  return {
+    questions: normalizeQuestions(collected),
+    stats: {
+      chunks: chunks.length,
+      chunkSize: size,
+      lines: countLines(text),
+      table: looksLikeTable(text),
+    },
+  };
+}
+
+/** 按接口地址与材料形态给出建议的分块大小 */
+export function defaultChunkSize(config, text = '') {
+  const base = String(config?.baseURL ?? '').toLowerCase();
+  const isLocal = base.includes('127.0.0.1') || base.includes('localhost');
+  const size = isLocal ? CHUNK_LOCAL : CHUNK_REMOTE;
+  return looksLikeTable(text) ? Math.min(size, CHUNK_TABLE) : size;
+}
+
+/** 行很短又很多，基本就是表格 / 对照表 */
+export function looksLikeTable(text) {
+  const lines = String(text ?? '')
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  if (lines.length < 15) return false;
+  const total = lines.reduce((sum, line) => sum + line.length, 0);
+  return total / lines.length < 40;
+}
+
+export function countLines(text) {
+  return String(text ?? '')
+    .split(/\r?\n/)
+    .filter((line) => line.trim()).length;
 }
 
 /** 按字数切块，带重叠，避免题目被从中间切断 */

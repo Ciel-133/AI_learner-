@@ -13,7 +13,9 @@
       import { chat } from '/src/lib/llm.js';
       import {
         chunkText,
+        defaultChunkSize,
         extractQuestions,
+        looksLikeTable,
         normalizeQuestions,
         parseJsonArray,
       } from '/src/features/questions/extract.js';
@@ -201,28 +203,54 @@
             root.querySelector('#professor-hint').textContent.includes('不需要 API Key'),
           );
 
-          /* ---------- 6. 提炼端到端（假接口） ---------- */
-          globalThis.fetch = async () => ({
-            ok: true,
-            status: 200,
-            json: async () => ({
-              choices: [
-                {
-                  message: {
-                    content: '[{"stem":"提炼出的题","options":["甲","乙"],"answer":"甲"}]',
+          /* ---------- 6. 表格型材料的分块策略 ---------- */
+          const tableText = Array.from({ length: 30 }, (_, i) => `Ctrl+${i} 功能${i}`).join('\n');
+          check('识别出表格型材料', looksLikeTable(tableText));
+          check(
+            '表格材料分块更小',
+            defaultChunkSize({ baseURL: 'https://x/v1' }, tableText) === 2500,
+            String(defaultChunkSize({ baseURL: 'https://x/v1' }, tableText)),
+          );
+          check(
+            '本地模型的块更小',
+            defaultChunkSize({ baseURL: 'http://127.0.0.1:11434/v1' }, '普通文本') === 2000,
+          );
+          check(
+            '普通长文本用大块',
+            defaultChunkSize({ baseURL: 'https://x/v1' }, '一段教材'.repeat(80)) === 6000,
+          );
+
+          /* ---------- 7. 提炼端到端（假接口） ---------- */
+          globalThis.fetch = async (url, init) => {
+            calls.push({ url, init });
+            return {
+              ok: true,
+              status: 200,
+              json: async () => ({
+                choices: [
+                  {
+                    message: {
+                      content: '[{"stem":"提炼出的题","options":["甲","乙"],"answer":"甲"}]',
+                    },
                   },
-                },
-              ],
-            }),
-          });
-          const extracted = await extractQuestions({
+                ],
+              }),
+            };
+          };
+          const result = await extractQuestions({
             text: '一段教材文字',
             config: { baseURL: 'https://x/v1', model: 'm' },
           });
           check(
             '提炼结果已归一化',
-            extracted.length === 1 && extracted[0].type === 'choice',
-            `len=${extracted.length}`,
+            result.questions.length === 1 && result.questions[0].type === 'choice',
+            `len=${result.questions.length}`,
+          );
+          check('提炼返回分块统计', result.stats.chunks === 1, `chunks=${result.stats.chunks}`);
+          check(
+            '请求带上输出上限 8192',
+            JSON.parse(calls.at(-1).init.body).max_tokens === 8192,
+            String(JSON.parse(calls.at(-1).init.body).max_tokens),
           );
         } catch (err) {
           log.push(`FAIL 抛出异常 :: ${err.message}`);

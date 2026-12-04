@@ -7,7 +7,15 @@
  * 注意：这里是浏览器直连，API Key 只从内存里的 settings 拿，不写任何文件。
  */
 
-export async function chat({ baseURL, apiKey, model, messages, temperature = 0.2, signal }) {
+export async function chat({
+  baseURL,
+  apiKey,
+  model,
+  messages,
+  temperature = 0.2,
+  maxTokens,
+  signal,
+}) {
   if (!baseURL) throw new Error('没有配置接口地址');
   if (!model) throw new Error('没有配置模型名');
 
@@ -17,7 +25,14 @@ export async function chat({ baseURL, apiKey, model, messages, temperature = 0.2
   const response = await fetch(`${trimSlash(baseURL)}/chat/completions`, {
     method: 'POST',
     headers,
-    body: JSON.stringify({ model, messages, temperature, stream: false }),
+    body: JSON.stringify({
+      model,
+      messages,
+      temperature,
+      stream: false,
+      // 不显式给上限时按服务商默认（DeepSeek 是 4096），长输出会被截断
+      ...(maxTokens ? { max_tokens: maxTokens } : {}),
+    }),
     signal,
   });
 

@@ -530,7 +530,7 @@ async function analyzeSource(id) {
 
   dialog.open(`
     <h2 class="dialog__title">正在分析「${escapeHtml(source.name)}」</h2>
-    <p class="dialog__text" id="analyze-progress">共 ${chunkText(source.text, defaultChunkSize(config)).length} 段，正在处理…</p>`);
+    <p class="dialog__text" id="analyze-progress">共 ${chunkText(source.text, defaultChunkSize(config, source.text)).length} 段，正在处理…</p>`);
 
   const setProgress = (text) => {
     const el = document.getElementById('analyze-progress');
@@ -538,11 +538,16 @@ async function analyzeSource(id) {
   };
 
   try {
-    const extracted = await extractQuestions({
+    const result = await extractQuestions({
       text: source.text,
       config,
       onProgress: (done, total) => setProgress(`已处理 ${done} / ${total} 段…`),
     });
+    const extracted = result.questions;
+
+    // 表格类材料行数多，出题数远少于行数就提醒用户没提全
+    const thin =
+      result.stats.table && extracted.length > 0 && extracted.length < result.stats.lines * 0.5;
 
     const now = Date.now();
     update((s) => {
@@ -560,7 +565,12 @@ async function analyzeSource(id) {
     render();
     dialog.open(`
       <h2 class="dialog__title">分析完成</h2>
-      <p class="dialog__text">从「${escapeHtml(source.name)}」里提炼出 ${extracted.length} 道题，已经加进题库。</p>
+      <p class="dialog__text">从「${escapeHtml(source.name)}」里提炼出 ${extracted.length} 道题，已经加进题库。材料共 ${result.stats.lines} 行，分 ${result.stats.chunks} 段处理。</p>
+      ${
+        thin
+          ? `<p class="dialog__text settings__warn">⚠ 材料看着像表格（${result.stats.lines} 行），但只出了 ${extracted.length} 道题，很可能没覆盖全。可以再点一次「开始分析」补齐，或到设置里换更强的模型。</p>`
+          : ''
+      }
       <div class="dialog__actions">
         <button type="button" class="btn btn--accent" data-action="close">知道了</button>
       </div>`);
