@@ -4,19 +4,20 @@
  * 存在 state.todos 里的形状：
  *   { id, text, done, x, y, createdAt, updatedAt }
  */
-import { state, update, uid } from '../../store.js';
+import { nextSequence, state, update, uid } from '../../store.js';
 import { createDialog } from '../../lib/dialog.js';
 import { escapeHtml, formatTime } from '../../lib/utils.js';
 import {
   addToolbarButton,
   clampIntoContainer,
+  createMetaRow,
   ensureToolbar,
   findFreeSlot,
   makeDraggable,
   refreshStageHint,
 } from '../../lib/stage-layer.js';
 
-const TODO_SIZE = { width: 220, height: 56 };
+const TODO_SIZE = { width: 220, height: 72 };
 
 let stageEl = null;
 let layerEl = null;
@@ -96,7 +97,11 @@ function createTodoEl(todo) {
   text.className = 'todo__text';
   text.textContent = todo.text;
 
-  el.append(check, text);
+  const main = document.createElement('div');
+  main.className = 'todo__main';
+  main.append(text, createMetaRow('todo', todo));
+
+  el.append(check, main);
 
   makeDraggable(el, {
     container: stageEl,
@@ -176,7 +181,11 @@ function saveTodo() {
     });
     const now = Date.now();
     const todo = { id: uid('todo'), text, done: false, x, y, createdAt: now, updatedAt: now };
-    update((s) => s.todos.push(todo), 'todos:add');
+    update((s) => {
+      // 序号在 mutator 里取，跟条目写入一起落盘
+      todo.seq = nextSequence(s);
+      s.todos.push(todo);
+    }, 'todos:add');
     currentId = todo.id;
   }
 

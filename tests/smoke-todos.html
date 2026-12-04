@@ -57,6 +57,17 @@
           check('渲染出 1 个待办节点', todos().length === 1);
           check('保存后弹窗关闭', !openDialog());
           check('默认未完成', state.todos[0].done === false);
+          check('待办带序号（与卡片共用计数器）', state.todos[0].seq === 2, `seq=${state.todos[0].seq}`);
+          check(
+            '待办显示序号',
+            stage.querySelector('.todo__seq')?.textContent === '#002',
+            stage.querySelector('.todo__seq')?.textContent,
+          );
+          check(
+            '待办显示创建时间',
+            /^\d{2}-\d{2} \d{2}:\d{2}$/.test(stage.querySelector('.todo__time')?.textContent ?? ''),
+            stage.querySelector('.todo__time')?.textContent,
+          );
           check(
             '待办没有叠在卡片上',
             state.todos[0].x !== cardPosition.x || state.todos[0].y !== cardPosition.y,

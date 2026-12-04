@@ -5,19 +5,20 @@
  *   { id, title, body, x, y, createdAt, updatedAt }
  * x / y 是相对舞台左上角的像素坐标，拖拽结束才落盘。
  */
-import { state, update, uid } from '../../store.js';
+import { nextSequence, state, update, uid } from '../../store.js';
 import { createDialog } from '../../lib/dialog.js';
 import { escapeHtml, formatTime } from '../../lib/utils.js';
 import {
   addToolbarButton,
   clampIntoContainer,
+  createMetaRow,
   ensureToolbar,
   findFreeSlot,
   makeDraggable,
   refreshStageHint,
 } from '../../lib/stage-layer.js';
 
-const CARD_SIZE = { width: 200, height: 140 };
+const CARD_SIZE = { width: 200, height: 168 };
 
 let stageEl = null;
 let layerEl = null;
@@ -94,6 +95,8 @@ function createCardEl(card) {
   el.setAttribute('role', 'button');
   el.setAttribute('aria-label', `记忆卡片：${card.title || '无标题'}`);
 
+  const meta = createMetaRow('note', card);
+
   const title = document.createElement('h3');
   title.className = 'note__title';
   title.textContent = card.title || '无标题';
@@ -102,7 +105,7 @@ function createCardEl(card) {
   body.className = 'note__body';
   body.textContent = card.body || '';
 
-  el.append(title, body);
+  el.append(meta, title, body);
 
   makeDraggable(el, {
     container: stageEl,
@@ -196,7 +199,11 @@ function saveCard() {
     });
     const now = Date.now();
     const card = { id: uid('card'), title, body, x, y, createdAt: now, updatedAt: now };
-    update((s) => s.cards.push(card), 'memory-cards:add');
+    update((s) => {
+      // 序号在 mutator 里取，跟条目写入一起落盘
+      card.seq = nextSequence(s);
+      s.cards.push(card);
+    }, 'memory-cards:add');
     currentId = card.id;
   }
 

@@ -46,6 +46,29 @@
   box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55);
 }
 
+.note__meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-faint);
+}
+
+.note__seq {
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.note__time {
+  font-variant-numeric: tabular-nums;
+}
+
 .note__title {
   margin-bottom: 6px;
   font-size: 13px;

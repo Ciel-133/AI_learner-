@@ -5,7 +5,7 @@
  * 否则两者会抢控件、抢位置、各写一套拖拽代码。
  */
 import { state } from '../store.js';
-import { clamp } from './utils.js';
+import { clamp, formatSeq, formatShortTime } from './utils.js';
 
 const GAP = 16;
 const DRAG_THRESHOLD = 4;
@@ -36,6 +36,30 @@ export function refreshStageHint(stage) {
   const hint = stage.querySelector('#stage-hint');
   if (!hint) return;
   hint.hidden = state.cards.length + state.todos.length > 0;
+}
+
+/**
+ * 建一张便签的身份行：序号 + 创建时间。
+ * 卡片和待办的渲染都用它，保证两者长得一致、字段不跑偏。
+ */
+export function createMetaRow(prefix, item) {
+  const row = document.createElement('div');
+  row.className = `${prefix}__meta`;
+
+  const seq = document.createElement('span');
+  seq.className = `${prefix}__seq`;
+  seq.textContent = formatSeq(item.seq);
+  row.append(seq);
+
+  if (item.createdAt) {
+    const time = document.createElement('time');
+    time.className = `${prefix}__time`;
+    time.dateTime = new Date(item.createdAt).toISOString();
+    time.textContent = formatShortTime(item.createdAt);
+    row.append(time);
+  }
+
+  return row;
 }
 
 /**

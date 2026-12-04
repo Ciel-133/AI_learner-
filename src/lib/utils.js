@@ -24,6 +24,21 @@ export function formatTime(timestamp) {
   });
 }
 
+/** 便签贴上的短时间：`12-04 18:23`。序号和它一起构成便签的身份信息。 */
+export function formatShortTime(timestamp) {
+  if (!timestamp) return '';
+  const date = new Date(timestamp);
+  const pad = (value) => String(value).padStart(2, '0');
+  return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(
+    date.getMinutes(),
+  )}`;
+}
+
+/** 便签序号固定三位：`#001` */
+export function formatSeq(seq) {
+  return `#${String(seq ?? 0).padStart(3, '0')}`;
+}
+
 /** 字节数转人看的大小，顶栏和设置页共用 */
 export function formatBytes(bytes) {
   if (bytes < 1024) return `${bytes} B`;

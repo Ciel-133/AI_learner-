@@ -76,6 +76,30 @@
   transform: rotate(45deg);
 }
 
+.todo__main {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.todo__meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-faint);
+}
+
+.todo__seq {
+  padding: 0 5px;
+  border-radius: 4px;
+  background: rgba(78, 201, 160, 0.14);
+  color: var(--ok);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
 .todo__text {
   font-size: 13px;
   line-height: 1.5;

@@ -21,7 +21,7 @@ export function uid(prefix = 'id') {
 
 export function createDefaultState() {
   return {
-    meta: { version: SCHEMA_VERSION, createdAt: Date.now() },
+    meta: { version: SCHEMA_VERSION, createdAt: Date.now(), nextSeq: 1 },
     /** 记忆卡片 */
     cards: [],
     /** 待办 / 计划 */
@@ -83,7 +83,42 @@ function load() {
   }
 }
 
+/**
+ * 给没有序号的历史条目补上序号（卡片与待办共用一个全局计数器）。
+ * 按创建时间排序发放，保证每次启动结果一致、不会因为刷新而变号。
+ */
+function backfillSequence(target) {
+  const items = [...target.cards, ...target.todos].sort(
+    (a, b) => (a.createdAt ?? 0) - (b.createdAt ?? 0),
+  );
+
+  let highest = 0;
+  for (const item of items) {
+    if (Number.isFinite(item.seq)) highest = Math.max(highest, item.seq);
+  }
+
+  let next = Math.max(target.meta.nextSeq ?? 1, highest + 1);
+  for (const item of items) {
+    if (!Number.isFinite(item.seq)) {
+      item.seq = next;
+      next += 1;
+    }
+  }
+  target.meta.nextSeq = next;
+}
+
 export const state = load();
+backfillSequence(state);
+
+/**
+ * 取下一个序号。必须在 update() 的 mutator 里调，
+ * 这样序号自增和条目写入会一起落盘。
+ */
+export function nextSequence(target = state) {
+  const seq = target.meta.nextSeq ?? 1;
+  target.meta.nextSeq = seq + 1;
+  return seq;
+}
 
 let saveTimer = 0;
 let lastSavedAt = 0;
