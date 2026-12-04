@@ -12,6 +12,7 @@ import { parseQuestions } from './parse.js';
 import { analyzeText } from './analyze.js';
 import { readFileAsText } from './ingest.js';
 import { extractQuestions, ruleExtract } from './extract.js';
+import { buildQuestionFromRoles, renderBuilderHtml } from './builder.js';
 import { segmentText } from './segment.js';
 
 const TYPE_LABEL = { choice: '选择题', written: '问答' };
@@ -29,6 +30,9 @@ let activate = null;
 let busy = false;
 /** 当前分析的取消句柄 */
 let controller = null;
+/** 框选成题状态；不为空时题库区改成展示框选界面 */
+let builder = null;
+let builderAnchor = -1;
 /** 'all' | 'choice' | 'written' */
 let filter = 'all';
 
@@ -63,6 +67,16 @@ export function mountQuestions(root, options = {}) {
         case 'delete-source':
           removeSource(currentSourceId);
           break;
+        case 'builder-start': {
+          const source = state.sources.find((item) => item.id === currentSourceId);
+          if (!source?.text) {
+            alert('这条记录没有留存原文，没法框选。重新拖一次文件即可。');
+            break;
+          }
+          startBuilder(source.text, source.name);
+          dialog.close();
+          break;
+        }
         default:
           break;
       }
@@ -122,7 +136,7 @@ export function mountQuestions(root, options = {}) {
   rootEl.addEventListener('click', (event) => {
     const actionEl = event.target.closest('[data-action]');
     if (actionEl) {
-      handleAction(actionEl.dataset.action, actionEl.dataset);
+      handleAction(actionEl.dataset.action, actionEl.dataset, event);
       return;
     }
     const source = event.target.closest('[data-source-id]');
@@ -192,6 +206,11 @@ function deleteDeck() {
 /* ---------------- 渲染 ---------------- */
 
 function render() {
+  if (builder) {
+    rootEl.innerHTML = renderBuilderHtml(builder);
+    return;
+  }
+
   const deckId = state.activeDeckId;
   const inDeck = state.questions.filter((q) => q.deckId === deckId);
   const items = inDeck.filter((q) => filter === 'all' || q.type === filter);
@@ -279,8 +298,30 @@ function renderCard(question) {
 
 /* ---------------- 交互 ---------------- */
 
-function handleAction(action, dataset) {
+function handleAction(action, dataset, event) {
   switch (action) {
+    case 'builder-exit':
+      builder = null;
+      render();
+      break;
+    case 'pick-line':
+      pickLine(Number(dataset.index), event);
+      break;
+    case 'mark-stem':
+      markSelected('stem');
+      break;
+    case 'mark-option':
+      markSelected('option');
+      break;
+    case 'mark-answer':
+      markSelected('answer');
+      break;
+    case 'mark-clear':
+      markSelected('');
+      break;
+    case 'builder-add':
+      addBuiltQuestion();
+      break;
     case 'deck-new':
       createDeck();
       break;
@@ -608,6 +649,7 @@ function openSource(id) {
       (source.text || source.preview || '（没有留存内容）').slice(0, 1200),
     )}</div>
     <div class="dialog__actions">
+      <button type="button" class="btn" data-action="builder-start">框选成题</button>
       <button type="button" class="btn btn--danger" data-action="delete-source">删除这条记录</button>
       <button type="button" class="btn btn--accent" data-action="close">关闭</button>
     </div>`);
@@ -763,6 +805,82 @@ async function analyzeSource(id) {
     busy = false;
     controller = null;
   }
+}
+
+/* ---------------- 框选成题 ---------------- */
+
+function startBuilder(text, name) {
+  const lines = String(text ?? '')
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+
+  if (!lines.length) {
+    alert('这份材料没有可用的文本行。');
+    return;
+  }
+
+  builder = { name, lines, roles: lines.map(() => ''), selected: new Set() };
+  builderAnchor = -1;
+  render();
+}
+
+function pickLine(index, event) {
+  if (!builder) return;
+
+  if (event?.shiftKey && builderAnchor >= 0) {
+    const from = Math.min(builderAnchor, index);
+    const to = Math.max(builderAnchor, index);
+    for (let i = from; i <= to; i += 1) builder.selected.add(i);
+  } else {
+    if (builder.selected.has(index)) builder.selected.delete(index);
+    else builder.selected.add(index);
+    builderAnchor = index;
+  }
+
+  render();
+}
+
+function markSelected(role) {
+  if (!builder) return;
+  if (!builder.selected.size) {
+    alert('先在左边点选要标记的行。');
+    return;
+  }
+
+  for (const index of builder.selected) builder.roles[index] = role;
+  builder.selected.clear();
+  builderAnchor = -1;
+  render();
+}
+
+function addBuiltQuestion() {
+  if (!builder) return;
+
+  const result = buildQuestionFromRoles(builder.lines, builder.roles);
+  if (result.error) {
+    alert(result.error);
+    return;
+  }
+
+  const now = Date.now();
+  update((s) => {
+    s.questions.push({
+      id: uid('q'),
+      deckId: s.activeDeckId,
+      ...result.question,
+      createdAt: now,
+      updatedAt: now,
+    });
+  }, 'questions:build');
+
+  // 用过的行标成「已用」，接着框下一道，不用从头翻
+  for (let index = 0; index < builder.roles.length; index += 1) {
+    if (builder.roles[index] && builder.roles[index] !== 'skip') builder.roles[index] = 'skip';
+  }
+  builder.selected.clear();
+  builderAnchor = -1;
+  render();
 }
 
 /* ---------------- 小工具 ---------------- */
