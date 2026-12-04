@@ -18,6 +18,7 @@
         parseJsonArray,
       } from '/src/features/questions/extract.js';
       import { mountSettings } from '/src/features/settings/index.js';
+      import { PROVIDERS, findProviderByBaseURL, getProvider } from '/src/lib/providers.js';
 
       const log = [];
       const check = (name, cond, extra = '') =>
@@ -150,6 +151,55 @@
 
           root.querySelector('[data-action="clear-key"]').click();
           check('清除后 key 为空', state.settings.professor.apiKey === '', state.settings.professor.apiKey);
+
+          /* ---------- 5.5 服务商预设 ---------- */
+          const ids = PROVIDERS.map((provider) => provider.id);
+          check('预设列表没有重复 id', new Set(ids).size === ids.length, `len=${ids.length}`);
+          check('每个预设都有展示名', PROVIDERS.every((provider) => Boolean(provider.label)));
+          check(
+            '根据地址反查到 DeepSeek',
+            findProviderByBaseURL('https://api.deepseek.com/v1/').id === 'deepseek',
+            findProviderByBaseURL('https://api.deepseek.com/v1/').id,
+          );
+          check('空地址归为自定义', findProviderByBaseURL('').id === 'custom');
+          check('未知地址归为自定义', findProviderByBaseURL('https://unknown.example/v1').id === 'custom');
+          check('智谱被标记为不可直连', getProvider('zhipu').cors === false);
+          check('本地 Ollama 不需要 key', getProvider('ollama').needsKey === false);
+
+          const professorSelect = root.querySelector('.provider-select[data-target="professor"]');
+          check('教授区渲染出服务商下拉', !!professorSelect);
+
+          professorSelect.value = 'siliconflow';
+          professorSelect.dispatchEvent(new Event('change', { bubbles: true }));
+          check(
+            '选服务商自动填接口地址',
+            root.querySelector('#professor-base').value === 'https://api.siliconflow.cn/v1',
+            root.querySelector('#professor-base').value,
+          );
+          check(
+            '选服务商自动填首个模型',
+            root.querySelector('#professor-model').value === 'deepseek-ai/DeepSeek-V3',
+            root.querySelector('#professor-model').value,
+          );
+          check(
+            '提示区带上获取 key 的链接',
+            root.querySelector('#professor-hint').textContent.includes('获取 API Key'),
+          );
+
+          professorSelect.value = 'zhipu';
+          professorSelect.dispatchEvent(new Event('change', { bubbles: true }));
+          check(
+            '不可直连的服务商会给警告',
+            root.querySelector('#professor-hint').textContent.includes('CORS'),
+            root.querySelector('#professor-hint').textContent.slice(0, 24),
+          );
+
+          professorSelect.value = 'ollama';
+          professorSelect.dispatchEvent(new Event('change', { bubbles: true }));
+          check(
+            '选本地模型时提示不需要 key',
+            root.querySelector('#professor-hint').textContent.includes('不需要 API Key'),
+          );
 
           /* ---------- 6. 提炼端到端（假接口） ---------- */
           globalThis.fetch = async () => ({

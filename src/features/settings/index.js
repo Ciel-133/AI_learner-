@@ -6,6 +6,7 @@
  */
 import { state, update } from '../../store.js';
 import { chat } from '../../lib/llm.js';
+import { PROVIDERS, findProviderByBaseURL, getProvider } from '../../lib/providers.js';
 import { escapeHtml } from '../../lib/utils.js';
 
 let rootEl = null;
@@ -24,11 +25,20 @@ export function mountSettings(root) {
     if (action === 'clear-key') clearKey();
   });
 
+  // 选服务商时自动填接口地址与模型名；不整体重渲染，避免抹掉用户刚填的其他字段
+  rootEl.addEventListener('change', (event) => {
+    const select = event.target.closest('.provider-select');
+    if (!select) return;
+    applyProvider(select.dataset.target, select.value);
+  });
+
   render();
 }
 
 function render() {
   const { mentor, professor } = state.settings;
+  const mentorProvider = findProviderByBaseURL(mentor.baseURL);
+  const professorProvider = findProviderByBaseURL(professor.baseURL);
   const keyLabel = professor.apiKey
     ? `（已保存 ${mask(professor.apiKey)}）`
     : '（尚未填写）';
@@ -43,13 +53,23 @@ function render() {
 
       <h3 class="settings__group">导师模型 · 本地（处理基础任务，不花钱）</h3>
       <label class="field">
+        <span class="field__label">服务商</span>
+        <select class="field__input provider-select" data-target="mentor">
+          ${providerOptions(mentorProvider)}
+        </select>
+      </label>
+      <label class="field">
         <span class="field__label">接口地址</span>
         <input class="field__input" id="mentor-base" value="${escapeHtml(mentor.baseURL)}" />
       </label>
       <label class="field">
         <span class="field__label">模型名</span>
-        <input class="field__input" id="mentor-model" value="${escapeHtml(mentor.model)}" />
+        <input class="field__input" id="mentor-model" list="mentor-models" value="${escapeHtml(
+          mentor.model,
+        )}" />
+        <datalist id="mentor-models">${modelOptions(mentorProvider)}</datalist>
       </label>
+      <p class="settings__hint" id="mentor-hint">${providerHint(mentorProvider)}</p>
       <p class="settings__row">
         <button type="button" class="btn" data-action="test-mentor">测试连接</button>
         <span class="settings__result" id="test-mentor-result"></span>
@@ -57,13 +77,23 @@ function render() {
 
       <h3 class="settings__group">教授模型 · 云端（处理复杂任务与校验）</h3>
       <label class="field">
+        <span class="field__label">服务商</span>
+        <select class="field__input provider-select" data-target="professor">
+          ${providerOptions(professorProvider)}
+        </select>
+      </label>
+      <label class="field">
         <span class="field__label">接口地址</span>
         <input class="field__input" id="professor-base" value="${escapeHtml(professor.baseURL)}" />
       </label>
       <label class="field">
         <span class="field__label">模型名</span>
-        <input class="field__input" id="professor-model" value="${escapeHtml(professor.model)}" />
+        <input class="field__input" id="professor-model" list="professor-models" value="${escapeHtml(
+          professor.model,
+        )}" />
+        <datalist id="professor-models">${modelOptions(professorProvider)}</datalist>
       </label>
+      <p class="settings__hint" id="professor-hint">${providerHint(professorProvider)}</p>
       <label class="field">
         <span class="field__label">API Key ${keyLabel}</span>
         <input class="field__input" id="professor-key" type="password" autocomplete="off"
@@ -136,6 +166,59 @@ async function testModel(kind) {
       slot.dataset.state = 'error';
     }
   }
+}
+
+/* ---------------- 服务商预设 ---------------- */
+
+function applyProvider(kind, providerId) {
+  const provider = getProvider(providerId);
+  if (!provider) return;
+
+  const baseInput = rootEl.querySelector(`#${kind}-base`);
+  const modelInput = rootEl.querySelector(`#${kind}-model`);
+  if (provider.baseURL && baseInput) baseInput.value = provider.baseURL;
+  if (provider.models[0] && modelInput) modelInput.value = provider.models[0];
+
+  const hint = rootEl.querySelector(`#${kind}-hint`);
+  if (hint) hint.innerHTML = providerHint(provider);
+
+  // 换了服务商，模型候选也要跟着换
+  const datalist = rootEl.querySelector(`#${kind}-models`);
+  if (datalist) datalist.innerHTML = modelOptions(provider);
+}
+
+function providerOptions(current) {
+  const currentId = current?.id ?? 'custom';
+  return PROVIDERS.map(
+    (provider) =>
+      `<option value="${provider.id}"${
+        provider.id === currentId ? ' selected' : ''
+      }>${escapeHtml(provider.label)}</option>`,
+  ).join('');
+}
+
+function modelOptions(provider) {
+  return (provider?.models ?? [])
+    .map((model) => `<option value="${escapeHtml(model)}"></option>`)
+    .join('');
+}
+
+function providerHint(provider) {
+  if (!provider) return '';
+  const bits = [];
+
+  if (provider.cors === false) {
+    bits.push('<span class="settings__warn">⚠ 该服务未放行浏览器 CORS，直连会被拦</span>');
+  }
+  if (provider.needsKey === false) {
+    bits.push('<span class="settings__ok">本地模型，不需要 API Key</span>');
+  }
+  if (provider.consoleUrl) {
+    bits.push(`<a href="${provider.consoleUrl}" target="_blank" rel="noreferrer">获取 API Key</a>`);
+  }
+  if (provider.note) bits.push(escapeHtml(provider.note));
+
+  return bits.join(' · ');
 }
 
 /** 只露尾部四位，给界面回显用 */

@@ -30,6 +30,30 @@
   color: var(--danger);
 }
 
+.settings__hint {
+  margin: -6px 0 16px;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--text-faint);
+}
+
+.settings__hint a {
+  color: var(--accent);
+  text-decoration: none;
+}
+
+.settings__hint a:hover {
+  text-decoration: underline;
+}
+
+.settings__warn {
+  color: #ffb066;
+}
+
+.settings__ok {
+  color: var(--ok);
+}
+
 .btn--sm {
   padding: 3px 10px;
   font-size: 12px;
