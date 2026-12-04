@@ -8,7 +8,7 @@
  * 点按钮时根据 closest('[data-action]') 把 action 交给 onAction，
  * 点背板 / 右上角 × 直接关闭。
  */
-export function createDialog({ onAction, onClose } = {}) {
+export function createDialog({ onAction, onClose, canClose } = {}) {
   const el = document.createElement('dialog');
   el.className = 'dialog';
   el.innerHTML = `
@@ -20,9 +20,9 @@ export function createDialog({ onAction, onClose } = {}) {
   document.body.append(el);
 
   el.addEventListener('click', (event) => {
-    // 点背板关闭
+    // 点背板关闭（canClose 返回 false 时不允许，防误触）
     if (event.target === el) {
-      el.close();
+      if (canClose?.() !== false) el.close();
       return;
     }
     const action = event.target.closest('[data-action]')?.dataset.action;

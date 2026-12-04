@@ -21,7 +21,7 @@ export const CHOICE_MAX_OPTION = 20;
 /** 同一条材料跑几遍投票 */
 const VOTE_ROUNDS = 3;
 /** 单次请求处理多少条，控制输出量避免被 max_tokens 截断 */
-const UNIT_BATCH = 25;
+const UNIT_BATCH = 40;
 /** 一致项里抽多少比例交给教授复核，用来抓「一致地错」 */
 const SAMPLE_RATE = 0.1;
 const SAMPLE_CAP = 5;
@@ -55,7 +55,121 @@ const RESOLVE_PROMPT = `给你若干「材料原文 + 多个候选答案」，�
 const VERIFY_PROMPT = `给你若干「材料原文 + 参考答案」，逐条判断参考答案是否正确。
 只输出 JSON 数组：[{"src":1,"ok":true}]`;
 
+/**
+ * 纯规则快车道：面向「短标记 + 说明」型对照表（快捷键表、参数表）。
+ *
+ * 这类材料一行就是一道题，根本不需要模型：
+ *   G 移动（Grab）        → 「移动（Grab）的快捷键是？」答案 G
+ *   Ctrl+B 倒角（Bevel）   → 「倒角（Bevel）的快捷键是？」答案 Ctrl+B
+ *
+ * 干扰项也能就地取材：拿同一张表里别的标记，天然同质、且保证不是答案。
+ * 这样几百行的表也是零请求、秒出、不花钱。
+ *
+ * 判定很保守：只要有一行不符合格式就整体放弃，回退到模型流程。
+ */
+export function ruleExtract(text) {
+  const rows = [];
+  const lines = String(text ?? '')
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+
+  if (lines.length < 5) return null;
+
+  for (const line of lines) {
+    // 前缀 1~16 个字符、不含空白和中文标点；后面必须跟空格和说明
+    const match = line.match(/^(\S{1,16})[ \t]+(\S.{0,79})$/);
+    if (!match) return null;
+
+    const token = match[1];
+    const label = match[2].trim();
+
+    // 标记必须是 ASCII（按键、参数名），中文开头的「第一章 …」不算
+    if (!/^[\x20-\x7e]+$/.test(token)) return null;
+    // 必须含英文字母：排掉「1.」「2、」这类编号，避免把编号列表误判成对照表
+    if (!/[A-Za-z]/.test(token)) return null;
+    if (label.length < 2) return null;
+
+    rows.push({ token, label });
+  }
+
+  const asciiRows = rows.filter((row) => /^[\x20-\x7e]+$/.test(row.token)).length;
+  if (asciiRows / rows.length < 0.9) return null;
+
+  // 同一个标记重复出现说明不是严格的一对一对照表，交给模型更稳
+  const tokens = rows.map((row) => row.token);
+  if (new Set(tokens).size / tokens.length < 0.8) return null;
+
+  return rows;
+}
+
+/** 用规则行直接组装题目，干扰项来自同表其他标记 */
+export function buildQuestionsFromRows(rows) {
+  const pool = [...new Set(rows.map((row) => row.token))];
+  const questions = [];
+  let choice = 0;
+  let written = 0;
+
+  for (const row of rows) {
+    const stem = `${row.label} 的快捷键是？`;
+    const short = stem.length <= CHOICE_MAX_STEM && row.token.length <= CHOICE_MAX_OPTION;
+
+    if (short) {
+      const others = pool.filter((token) => normalizeText(token) !== normalizeText(row.token));
+      const options = dedupeOptions(row.token, pickRandom(others, 3));
+      if (options.length >= 2) {
+        const shuffled = shuffle(options);
+        questions.push({
+          type: 'choice',
+          stem,
+          options: shuffled,
+          answer: letterOf(shuffled.indexOf(row.token)),
+          explanation: '',
+        });
+        choice += 1;
+        continue;
+      }
+    }
+
+    questions.push({
+      type: 'written',
+      stem,
+      options: [],
+      answer: row.token,
+      explanation: '',
+    });
+    written += 1;
+  }
+
+  return { questions, choice, written };
+}
+
+function pickRandom(items, count) {
+  return shuffle(items).slice(0, count);
+}
+
 export async function extractQuestions({ text, mentor, professor, onProgress, signal }) {
+  const rule = ruleExtract(text);
+  if (rule) {
+    const built = buildQuestionsFromRows(rule);
+    return {
+      questions: built.questions,
+      stats: {
+        kind: 'rule',
+        units: rule.length,
+        batches: 0,
+        agreed: rule.length,
+        disputed: 0,
+        resolved: 0,
+        dropped: 0,
+        sampleChecked: 0,
+        sampleWrong: 0,
+        choice: built.choice,
+        written: built.written,
+      },
+    };
+  }
+
   const { kind, units } = segmentText(text);
   const stats = {
     kind,
@@ -76,11 +190,11 @@ export async function extractQuestions({ text, mentor, professor, onProgress, si
   const batches = batchUnits(units, UNIT_BATCH);
   stats.batches = batches.length;
 
-  const totalSteps = batches.length * VOTE_ROUNDS;
-  let step = 0;
+  const voteTotal = batches.length * VOTE_ROUNDS;
+  let voted = 0;
   const tick = () => {
-    step += 1;
-    onProgress?.(step, totalSteps);
+    voted += 1;
+    onProgress?.({ phase: '导师投票', done: voted, total: voteTotal });
   };
 
   /* ---------- 1. 导师跑三遍 ---------- */
@@ -125,7 +239,9 @@ export async function extractQuestions({ text, mentor, professor, onProgress, si
   const accepted = [...agreed];
 
   if (disputed.length && available(professor)) {
-    for (const batch of batchUnits(disputed, UNIT_BATCH)) {
+    const resolveBatches = batchUnits(disputed, UNIT_BATCH);
+    const tickResolve = makeReporter(onProgress, '教授裁决', resolveBatches.length);
+    for (const batch of resolveBatches) {
       const fixed = await askResolve(professor, batch, signal);
       for (const item of fixed) {
         const target = batch.find((entry) => entry.src === Number(item.src));
@@ -134,6 +250,7 @@ export async function extractQuestions({ text, mentor, professor, onProgress, si
         accepted.push({ src: target.src, unit: target.unit, stem: target.stem, answer });
         stats.resolved += 1;
       }
+      tickResolve();
     }
     stats.dropped = disputed.length - stats.resolved;
   }
@@ -141,10 +258,13 @@ export async function extractQuestions({ text, mentor, professor, onProgress, si
   /* ---------- 4. 抽检复核，抓「一致地错」 ---------- */
   if (agreed.length && available(professor)) {
     const sample = pickSample(agreed, SAMPLE_RATE, SAMPLE_CAP);
-    for (const batch of batchUnits(sample, UNIT_BATCH)) {
+    const sampleBatches = batchUnits(sample, UNIT_BATCH);
+    const tickSample = makeReporter(onProgress, '教授抽检', sampleBatches.length);
+    for (const batch of sampleBatches) {
       const checked = await askVerify(professor, batch, signal);
       stats.sampleChecked += checked.length;
       stats.sampleWrong += checked.filter((item) => item.ok === false).length;
+      tickSample();
     }
   }
 
@@ -155,21 +275,27 @@ export async function extractQuestions({ text, mentor, professor, onProgress, si
   );
 
   const weakMap = new Map();
-  for (const batch of batchUnits(short, UNIT_BATCH)) {
+  const weakBatches = batchUnits(short, UNIT_BATCH);
+  const tickWeak = makeReporter(onProgress, '导师造干扰', weakBatches.length);
+  for (const batch of weakBatches) {
     const items = await askWeak(mentor, batch, signal);
     for (const item of items) {
       weakMap.set(Number(item.src), toStringArray(item.distractors).slice(0, 2));
     }
+    tickWeak();
   }
 
   const strongMap = new Map();
   if (available(professor)) {
-    for (const batch of batchUnits(short, UNIT_BATCH)) {
+    const strongBatches = batchUnits(short, UNIT_BATCH);
+    const tickStrong = makeReporter(onProgress, '教授造强干扰', strongBatches.length);
+    for (const batch of strongBatches) {
       const items = await askStrong(professor, batch, signal);
       for (const item of items) {
         const value = String(item.distractor ?? '').trim();
         if (value) strongMap.set(Number(item.src), [value]);
       }
+      tickStrong();
     }
   }
 
@@ -343,6 +469,14 @@ export function normalizeText(value) {
 
 function available(config) {
   return Boolean(config?.baseURL && config?.model);
+}
+
+function makeReporter(onProgress, phase, total) {
+  let done = 0;
+  return () => {
+    done += 1;
+    onProgress?.({ phase, done, total });
+  };
 }
 
 function pickSample(items, rate, cap) {

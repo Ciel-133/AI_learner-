@@ -20,6 +20,7 @@
         normalizeQuestions,
         normalizeText,
         parseJsonArray,
+        ruleExtract,
       } from '/src/features/questions/extract.js';
       import { batchUnits, segmentText } from '/src/features/questions/segment.js';
       import { mountSettings } from '/src/features/settings/index.js';
@@ -337,6 +338,45 @@
             deduped.join('|'),
           );
           check('归一化忽略大小写与空格', normalizeText(' Ctrl + B ') === normalizeText('ctrl+b'));
+
+          /* ---------- 9. 规则快车道 ---------- */
+          const shortcutRows = [
+            'G 移动（Grab）',
+            'R 旋转（Rotate）',
+            'S 缩放（Scale）',
+            'E 挤出（Extrude）',
+            'Ctrl+B 倒角（Bevel）',
+            'Tab 切换编辑模式',
+          ];
+          const matrix = ruleExtract(shortcutRows.join('\n'));
+          check('识别出快捷键对照表', Array.isArray(matrix) && matrix.length === 6, `len=${matrix?.length}`);
+          check(
+            '编号列表不会被误判成对照表',
+            ruleExtract(['1. 甲', '2. 乙', '3. 丙', '4. 丁', '5. 戊'].join('\n')) === null,
+          );
+
+          const ruleStart = calls.length;
+          const ruled = await extractQuestions({
+            text: shortcutRows.join('\n'),
+            mentor: { baseURL: 'http://127.0.0.1:11434/v1', model: 'qwen3.5:9b' },
+            professor: { baseURL: 'https://x/v1', model: 'm', apiKey: 'k' },
+          });
+          check(
+            '走规则直出、一个请求都不发',
+            calls.length === ruleStart && ruled.stats.kind === 'rule',
+            `calls=${calls.length - ruleStart}`,
+          );
+          check('规则路径生成 6 道题', ruled.questions.length === 6, `len=${ruled.questions.length}`);
+          check(
+            '每题 4 个选项且互不重复',
+            ruled.questions.every((q) => q.options.length === 4 && new Set(q.options).size === 4),
+          );
+          check(
+            '干扰项取自同表其他快捷键',
+            ruled.questions.every((q) =>
+              q.options.some((option) => shortcutRows.some((row) => row.startsWith(`${option} `))),
+            ),
+          );
         } catch (err) {
           log.push(`FAIL 抛出异常 :: ${err.message}`);
         }

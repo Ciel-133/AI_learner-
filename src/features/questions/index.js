@@ -24,6 +24,10 @@ let currentSourceId = null;
 let fileInput = null;
 /** 拖进文件时用它把视图切到题库，由 main.js 注入 */
 let activate = null;
+/** 长任务运行中：屏蔽误触关闭弹窗 */
+let busy = false;
+/** 当前分析的取消句柄 */
+let controller = null;
 /** 'all' | 'choice' | 'written' */
 let filter = 'all';
 
@@ -33,10 +37,15 @@ export function mountQuestions(root, options = {}) {
   activate = options.activate ?? null;
 
   dialog = createDialog({
+    canClose: () => !busy,
     onAction: (action) => {
       switch (action) {
         case 'close':
+          if (busy) return;
           dialog.close();
+          break;
+        case 'cancel-run':
+          controller?.abort();
           break;
         case 'save':
           saveQuestion();
@@ -633,9 +642,15 @@ async function analyzeSource(id) {
     return;
   }
 
+  busy = true;
+  controller = new AbortController();
+
   dialog.open(`
     <h2 class="dialog__title">正在分析「${escapeHtml(source.name)}」</h2>
-    <p class="dialog__text" id="analyze-progress">正在切分材料…</p>`);
+    <p class="dialog__text" id="analyze-progress">正在切分材料…</p>
+    <div class="dialog__actions">
+      <button type="button" class="btn" data-action="cancel-run">取消</button>
+    </div>`);
 
   const setProgress = (text) => {
     const el = document.getElementById('analyze-progress');
@@ -647,7 +662,8 @@ async function analyzeSource(id) {
       text: source.text,
       mentor,
       professor: ready(professor) ? professor : null,
-      onProgress: (done, total) => setProgress(`导师提炼中：第 ${done} / ${total} 遍…`),
+      signal: controller.signal,
+      onProgress: ({ phase, done, total }) => setProgress(`${phase}：${done} / ${total}`),
     });
 
     const now = Date.now();
@@ -681,6 +697,7 @@ async function analyzeSource(id) {
         stats.written
       } 道。</p>
       <ul class="analysis">
+        <li><span>生成方式</span>${stats.kind === 'rule' ? '规则直出 · 0 请求' : '模型提炼'}</li>
         <li><span>材料条目</span>${stats.units}</li>
         <li><span>导师三遍一致</span>${stats.agreed}</li>
         <li><span>分歧交教授</span>${stats.disputed} → 采纳 ${stats.resolved}</li>
@@ -698,12 +715,18 @@ async function analyzeSource(id) {
         <button type="button" class="btn btn--accent" data-action="close">知道了</button>
       </div>`);
   } catch (err) {
+    const aborted = err?.name === 'AbortError';
     dialog.open(`
-      <h2 class="dialog__title">分析失败</h2>
-      <p class="dialog__text">${escapeHtml(err.message)}</p>
+      <h2 class="dialog__title">${aborted ? '已取消' : '分析失败'}</h2>
+      <p class="dialog__text">${
+        aborted ? '本次分析已中止，没有写入任何题目。' : escapeHtml(err.message)
+      }</p>
       <div class="dialog__actions">
         <button type="button" class="btn btn--accent" data-action="close">知道了</button>
       </div>`);
+  } finally {
+    busy = false;
+    controller = null;
   }
 }
 
