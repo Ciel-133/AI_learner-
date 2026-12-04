@@ -13,12 +13,15 @@
       import { chat } from '/src/lib/llm.js';
       import {
         chunkText,
+        dedupeOptions,
         defaultChunkSize,
         extractQuestions,
         looksLikeTable,
         normalizeQuestions,
+        normalizeText,
         parseJsonArray,
       } from '/src/features/questions/extract.js';
+      import { batchUnits, segmentText } from '/src/features/questions/segment.js';
       import { mountSettings } from '/src/features/settings/index.js';
       import { PROVIDERS, findProviderByBaseURL, getProvider } from '/src/lib/providers.js';
 
@@ -234,38 +237,106 @@
             defaultChunkSize({ baseURL: 'https://x/v1' }, '一段教材'.repeat(80)) === 6000,
           );
 
-          /* ---------- 7. 提炼端到端（假接口） ---------- */
+          /* ---------- 7. 提炼流水线（假接口） ---------- */
+          const callStart = calls.length;
+
           globalThis.fetch = async (url, init) => {
             calls.push({ url, init });
+            const body = JSON.parse(init.body);
+            const system = body.messages?.[0]?.content ?? '';
+            const user = body.messages?.[1]?.content ?? '';
+            let content = '[]';
+
+            if (system.includes('src 字段')) {
+              content = JSON.stringify(
+                user
+                  .split('\n')
+                  .filter(Boolean)
+                  .map((line, index) => ({
+                    src: Number(line.split('.')[0]),
+                    stem: `${line.replace(/^\d+\.\s*/, '')} 对应什么？`,
+                    options: [],
+                    answer: `值${index + 1}`,
+                  })),
+              );
+            } else if (system.includes('造 2 个干扰项')) {
+              content = JSON.stringify(
+                user.split('\n\n').map((block) => ({
+                  src: Number(block.match(/#(\d+)/)?.[1] ?? 0),
+                  distractors: ['干扰甲', '干扰乙'],
+                })),
+              );
+            } else if (system.includes('最有迷惑性')) {
+              content = JSON.stringify(
+                user.split('\n\n').map((block) => ({
+                  src: Number(block.match(/#(\d+)/)?.[1] ?? 0),
+                  distractor: '强干扰',
+                })),
+              );
+            } else if (system.includes('判断参考答案')) {
+              content = JSON.stringify(
+                user.split('\n\n').map((block) => ({
+                  src: Number(block.match(/#(\d+)/)?.[1] ?? 0),
+                  ok: true,
+                })),
+              );
+            }
+
             return {
               ok: true,
               status: 200,
-              json: async () => ({
-                choices: [
-                  {
-                    message: {
-                      content: '[{"stem":"提炼出的题","options":["甲","乙"],"answer":"甲"}]',
-                    },
-                  },
-                ],
-              }),
+              json: async () => ({ choices: [{ message: { content } }] }),
             };
           };
-          const result = await extractQuestions({
-            text: '一段教材文字',
-            config: { baseURL: 'https://x/v1', model: 'm' },
+
+          const pipeline = await extractQuestions({
+            text: ['1. 甲项', '2. 乙项', '3. 丙项', '4. 丁项'].join('\n'),
+            mentor: { baseURL: 'http://127.0.0.1:11434/v1', model: 'qwen3.5:9b' },
+            professor: null,
           });
+
+          check('切成 4 个完整条目', pipeline.stats.units === 4, `units=${pipeline.stats.units}`);
+          check('三遍投票全部一致', pipeline.stats.agreed === 4, `agreed=${pipeline.stats.agreed}`);
+          check('无分歧', pipeline.stats.disputed === 0, `disputed=${pipeline.stats.disputed}`);
+          check('产出 4 道题', pipeline.questions.length === 4, `len=${pipeline.questions.length}`);
           check(
-            '提炼结果已归一化',
-            result.questions.length === 1 && result.questions[0].type === 'choice',
-            `len=${result.questions.length}`,
+            '短条目做成选择题',
+            pipeline.questions.every((q) => q.type === 'choice'),
+            pipeline.questions.map((q) => q.type).join(','),
           );
-          check('提炼返回分块统计', result.stats.chunks === 1, `chunks=${result.stats.chunks}`);
           check(
-            '请求带上输出上限 8192',
-            JSON.parse(calls.at(-1).init.body).max_tokens === 8192,
-            String(JSON.parse(calls.at(-1).init.body).max_tokens),
+            '选项含答案与 2 个干扰项',
+            pipeline.questions[0].options.length === 3,
+            `len=${pipeline.questions[0].options.length}`,
           );
+          check(
+            '答案记成字母',
+            /^[A-C]$/.test(pipeline.questions[0].answer),
+            pipeline.questions[0].answer,
+          );
+          check(
+            '每次请求都带上输出上限 8192',
+            calls.slice(callStart).every((call) => JSON.parse(call.init.body).max_tokens === 8192),
+          );
+
+          /* ---------- 8. 切分与干扰项去重 ---------- */
+          const tableSeg = segmentText(
+            Array.from({ length: 20 }, (_, i) => `Ctrl+${i} 功能${i}`).join('\n'),
+          );
+          check('表格按行切分', tableSeg.kind === 'table' && tableSeg.units.length === 20, `${tableSeg.kind}/${tableSeg.units.length}`);
+
+          const numberedSeg = segmentText(['1. 甲', '2. 乙', '3. 丙'].join('\n'));
+          check('编号材料按条切分', numberedSeg.kind === 'numbered' && numberedSeg.units.length === 3);
+
+          check('批次打包正确', batchUnits([1, 2, 3, 4, 5], 2).length === 3);
+
+          const deduped = dedupeOptions('Ctrl+B', ['Ctrl+B', 'ctrl+b ', 'Ctrl+V', '']);
+          check(
+            '干扰项去掉与答案重复的',
+            deduped.length === 2 && deduped[0] === 'Ctrl+B' && deduped[1] === 'Ctrl+V',
+            deduped.join('|'),
+          );
+          check('归一化忽略大小写与空格', normalizeText(' Ctrl + B ') === normalizeText('ctrl+b'));
         } catch (err) {
           log.push(`FAIL 抛出异常 :: ${err.message}`);
         }

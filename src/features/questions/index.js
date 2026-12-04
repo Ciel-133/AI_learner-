@@ -11,9 +11,9 @@ import { escapeHtml, formatTime } from '../../lib/utils.js';
 import { parseQuestions } from './parse.js';
 import { analyzeText } from './analyze.js';
 import { readFileAsText } from './ingest.js';
-import { chunkText, defaultChunkSize, extractQuestions } from './extract.js';
+import { extractQuestions } from './extract.js';
 
-const TYPE_LABEL = { choice: '选择题', written: '书面题' };
+const TYPE_LABEL = { choice: '选择题', written: '问答' };
 /** 待分析材料原文的留存上限，避免把整个 localStorage 撑爆 */
 const TEXT_LIMIT = 200_000;
 
@@ -100,6 +100,15 @@ export function mountQuestions(root, options = {}) {
   });
 
   // 事件委派：列表会整体重绘，不给每张卡绑监听
+  rootEl.addEventListener('change', (event) => {
+    if (event.target.id !== 'deck-select') return;
+    const deckId = event.target.value;
+    update((s) => {
+      s.activeDeckId = deckId;
+    }, 'decks:switch');
+    render();
+  });
+
   rootEl.addEventListener('click', (event) => {
     const actionEl = event.target.closest('[data-action]');
     if (actionEl) {
@@ -118,10 +127,73 @@ export function mountQuestions(root, options = {}) {
   render();
 }
 
+/* ---------------- 题库分组 ---------------- */
+
+function currentDeck() {
+  return state.decks.find((deck) => deck.id === state.activeDeckId) ?? state.decks[0];
+}
+
+function createDeck() {
+  const name = prompt('新题库的名字（例如：历史 / 物理 / Blender）')?.trim();
+  if (!name) return;
+
+  const deck = { id: uid('deck'), name, createdAt: Date.now() };
+  update((s) => {
+    s.decks.push(deck);
+    s.activeDeckId = deck.id;
+  }, 'decks:add');
+  render();
+}
+
+function renameDeck() {
+  const deck = currentDeck();
+  if (!deck) return;
+
+  const name = prompt('新的题库名', deck.name)?.trim();
+  if (!name) return;
+
+  update((s) => {
+    const target = s.decks.find((item) => item.id === deck.id);
+    if (target) target.name = name;
+  }, 'decks:rename');
+  render();
+}
+
+function deleteDeck() {
+  const deck = currentDeck();
+  if (!deck) return;
+
+  if (state.decks.length <= 1) {
+    alert('至少要留一个题库。');
+    return;
+  }
+
+  const count = state.questions.filter((q) => q.deckId === deck.id).length;
+  if (!confirm(`删除题库「${deck.name}」？里面的 ${count} 道题会一起删掉，不可恢复。`)) return;
+
+  update((s) => {
+    s.decks = s.decks.filter((item) => item.id !== deck.id);
+    s.questions = s.questions.filter((q) => q.deckId !== deck.id);
+    s.activeDeckId = s.decks[0].id;
+  }, 'decks:delete');
+  render();
+}
+
 /* ---------------- 渲染 ---------------- */
 
 function render() {
-  const items = state.questions.filter((q) => filter === 'all' || q.type === filter);
+  const deckId = state.activeDeckId;
+  const inDeck = state.questions.filter((q) => q.deckId === deckId);
+  const items = inDeck.filter((q) => filter === 'all' || q.type === filter);
+
+  const deckOptions = state.decks
+    .map((deck) => {
+      const count = state.questions.filter((q) => q.deckId === deck.id).length;
+      return `<option value="${deck.id}"${deck.id === deckId ? ' selected' : ''}>${escapeHtml(
+        `${deck.name}（${count}）`,
+      )}</option>`;
+    })
+    .join('');
 
   const sources = state.sources.length
     ? `<div class="sources">
@@ -131,11 +203,17 @@ function render() {
     : '';
 
   rootEl.innerHTML = `
+    <div class="library__decks">
+      <select class="field__input deck-select" id="deck-select">${deckOptions}</select>
+      <button type="button" class="btn btn--sm" data-action="deck-new">＋ 新建题库</button>
+      <button type="button" class="btn btn--sm" data-action="deck-rename">重命名</button>
+      <button type="button" class="btn btn--sm btn--danger" data-action="deck-delete">删除题库</button>
+    </div>
     <div class="library__bar">
       <div class="library__filters">
         ${chip('all', '全部')}
         ${chip('choice', '选择题')}
-        ${chip('written', '书面题')}
+        ${chip('written', '问答')}
       </div>
       <div class="library__actions">
         <button type="button" class="btn" data-action="import">粘贴文本</button>
@@ -150,7 +228,9 @@ function render() {
       ${
         items.length
           ? items.map(renderCard).join('')
-          : '<p class="library__empty">题库还是空的。把一个文件拖进来，或点「＋ 新建题目」。</p>'
+          : `<p class="library__empty">「${escapeHtml(
+              currentDeck()?.name ?? '',
+            )}」里还没有题目。拖个文件进来，或点「＋ 新建题目」。</p>`
       }
     </div>`;
 }
@@ -191,6 +271,15 @@ function renderCard(question) {
 
 function handleAction(action, dataset) {
   switch (action) {
+    case 'deck-new':
+      createDeck();
+      break;
+    case 'deck-rename':
+      renameDeck();
+      break;
+    case 'deck-delete':
+      deleteDeck();
+      break;
     case 'new':
       openEditor(null);
       break;
@@ -300,6 +389,7 @@ function saveQuestion() {
       (s) =>
         s.questions.push({
           id: uid('q'),
+          deckId: s.activeDeckId,
           type,
           stem,
           options,
@@ -367,7 +457,13 @@ function runImport() {
   update((s) => {
     const now = Date.now();
     for (const item of parsed) {
-      s.questions.push({ id: uid('q'), ...item, createdAt: now, updatedAt: now });
+      s.questions.push({
+        id: uid('q'),
+        deckId: s.activeDeckId,
+        ...item,
+        createdAt: now,
+        updatedAt: now,
+      });
     }
   }, 'questions:import');
 
@@ -421,7 +517,13 @@ export async function ingestFile(file) {
 
       if (structured) {
         for (const item of parsed) {
-          s.questions.push({ id: uid('q'), ...item, createdAt: now, updatedAt: now });
+          s.questions.push({
+            id: uid('q'),
+            deckId: s.activeDeckId,
+            ...item,
+            createdAt: now,
+            updatedAt: now,
+          });
         }
       }
     }, 'questions:ingest');
@@ -522,15 +624,18 @@ async function analyzeSource(id) {
   const source = state.sources.find((item) => item.id === id);
   if (!source || !source.text) return;
 
-  const config = state.settings.professor;
-  if (!config.apiKey) {
-    alert('还没填教授模型的 API Key。请先到「设置」里填好，再回来点开始分析。');
+  const mentor = state.settings.mentor;
+  const professor = state.settings.professor;
+  const ready = (config) => Boolean(config?.baseURL && config?.model);
+
+  if (!ready(mentor)) {
+    alert('还没配好导师模型。请先到「设置」里选好服务商和模型，再回来点开始分析。');
     return;
   }
 
   dialog.open(`
     <h2 class="dialog__title">正在分析「${escapeHtml(source.name)}」</h2>
-    <p class="dialog__text" id="analyze-progress">共 ${chunkText(source.text, defaultChunkSize(config, source.text)).length} 段，正在处理…</p>`);
+    <p class="dialog__text" id="analyze-progress">正在切分材料…</p>`);
 
   const setProgress = (text) => {
     const el = document.getElementById('analyze-progress');
@@ -538,38 +643,55 @@ async function analyzeSource(id) {
   };
 
   try {
-    const result = await extractQuestions({
+    const { questions, stats } = await extractQuestions({
       text: source.text,
-      config,
-      onProgress: (done, total) => setProgress(`已处理 ${done} / ${total} 段…`),
+      mentor,
+      professor: ready(professor) ? professor : null,
+      onProgress: (done, total) => setProgress(`导师提炼中：第 ${done} / ${total} 遍…`),
     });
-    const extracted = result.questions;
-
-    // 表格类材料行数多，出题数远少于行数就提醒用户没提全
-    const thin =
-      result.stats.table && extracted.length > 0 && extracted.length < result.stats.lines * 0.5;
 
     const now = Date.now();
     update((s) => {
       const target = s.sources.find((item) => item.id === id);
       if (target) {
         target.status = 'parsed';
-        target.questionCount = (target.questionCount ?? 0) + extracted.length;
-        // 原文留着：提不全时可以再点一次补齐，或者换模型重跑。
-        // 想去掉占用，在文件列表里删掉这条记录即可。
+        target.questionCount = (target.questionCount ?? 0) + questions.length;
       }
-      for (const item of extracted) {
-        s.questions.push({ id: uid('q'), ...item, createdAt: now, updatedAt: now });
+      for (const item of questions) {
+        s.questions.push({
+          id: uid('q'),
+          deckId: s.activeDeckId,
+          ...item,
+          createdAt: now,
+          updatedAt: now,
+        });
       }
     }, 'questions:extract');
 
     render();
+
+    const thin = stats.units > 0 && questions.length < stats.units * 0.5;
+    const coverage = stats.units ? Math.round((questions.length / stats.units) * 100) : 0;
+
     dialog.open(`
       <h2 class="dialog__title">分析完成</h2>
-      <p class="dialog__text">从「${escapeHtml(source.name)}」里提炼出 ${extracted.length} 道题，已经加进题库。材料共 ${result.stats.lines} 行，分 ${result.stats.chunks} 段处理。</p>
+      <p class="dialog__text">从「${escapeHtml(
+        source.name,
+      )}」提炼出 ${questions.length} 道题：选择题 ${stats.choice} 道、问答 ${
+        stats.written
+      } 道。</p>
+      <ul class="analysis">
+        <li><span>材料条目</span>${stats.units}</li>
+        <li><span>导师三遍一致</span>${stats.agreed}</li>
+        <li><span>分歧交教授</span>${stats.disputed} → 采纳 ${stats.resolved}</li>
+        <li><span>覆盖比例</span>${coverage}%</li>
+        <li><span>教授抽检</span>${
+          stats.sampleChecked ? `${stats.sampleChecked} 条，判错 ${stats.sampleWrong}` : '未启用'
+        }</li>
+      </ul>
       ${
         thin
-          ? `<p class="dialog__text settings__warn">⚠ 材料看着像表格（${result.stats.lines} 行），但只出了 ${extracted.length} 道题，很可能没覆盖全。可以再点一次「开始分析」补齐，或到设置里换更强的模型。</p>`
+          ? `<p class="dialog__text settings__warn">⚠ 材料 ${stats.units} 条，只出了 ${questions.length} 道题，可能没覆盖全。可以再跑一遍补齐，或到设置里换更强的模型。</p>`
           : ''
       }
       <div class="dialog__actions">

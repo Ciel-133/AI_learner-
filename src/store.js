@@ -28,6 +28,10 @@ export function createDefaultState() {
     todos: [],
     /** 题库 */
     questions: [],
+    /** 题库分组：[{ id, name, createdAt }] */
+    decks: [],
+    /** 当前正在看的题库 */
+    activeDeckId: '',
     /** 导入过的文件（已解析 / 待模型分析） */
     sources: [],
     /** 答题记录（含错题） */
@@ -108,8 +112,34 @@ function backfillSequence(target) {
   target.meta.nextSeq = next;
 }
 
+/** 第一个题库的固定 id，旧数据都归到这里 */
+export const DEFAULT_DECK_ID = 'deck_default';
+
+/**
+ * 题库分组迁移：
+ * - 没有任何题库时建一个「未分类」
+ * - 没有 deckId 的历史题目全部归入第一个题库（不丢数据）
+ * - activeDeckId 指向不存在的题库时拉回第一个
+ */
+function backfillDecks(target) {
+  if (!Array.isArray(target.decks)) target.decks = [];
+  if (!target.decks.length) {
+    target.decks.push({ id: DEFAULT_DECK_ID, name: '未分类', createdAt: Date.now() });
+  }
+
+  const fallback = target.decks[0].id;
+  for (const question of target.questions) {
+    if (!question.deckId) question.deckId = fallback;
+  }
+
+  if (!target.activeDeckId || !target.decks.some((deck) => deck.id === target.activeDeckId)) {
+    target.activeDeckId = fallback;
+  }
+}
+
 export const state = load();
 backfillSequence(state);
+backfillDecks(state);
 
 /**
  * 取下一个序号。必须在 update() 的 mutator 里调，
@@ -187,6 +217,8 @@ export function update(mutator, reason = 'update') {
 /** 清空全部本地数据（设置页用） */
 export function reset() {
   Object.assign(state, createDefaultState());
+  // 重置后也要保证至少有一个题库，否则界面会指向不存在的 activeDeckId
+  backfillDecks(state);
   flush();
   notify('reset');
 }

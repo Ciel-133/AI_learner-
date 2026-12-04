@@ -5,6 +5,23 @@
   margin: 0 auto;
 }
 
+/* ---------- 题库分组 ---------- */
+
+.library__decks {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--border);
+}
+
+.deck-select {
+  flex: 0 1 260px;
+  width: auto;
+}
+
 .library__bar {
   display: flex;
   align-items: center;
